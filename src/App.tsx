@@ -86,7 +86,7 @@ function Shell() {
   return (
     <Routes>
       {/* owners only, full screen, outside the usual chrome */}
-      {/* Time Keeper World is switched off; the code stays in src/world/ to bring it back. */}
+      {/* Time Keeper World was removed on 2026-12-14; old links go home. */}
       <Route path="/world" element={<Navigate to="/" replace />} />
       <Route element={<Layout />}>
         <Route path="/" element={<Home />} />
