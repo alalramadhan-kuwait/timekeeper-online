@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.2.1",
+    "date": "2026-12-18",
+    "title": "Marketing projects removed from the Inbox",
+    "changes": [
+      "The Marketing projects row is gone from the owners' Inbox. It was never used, so nothing is lost."
+    ]
+  },
+  {
     "version": "4.2.0",
     "date": "2026-12-18",
     "title": "Brands as cards, and what to reorder",
