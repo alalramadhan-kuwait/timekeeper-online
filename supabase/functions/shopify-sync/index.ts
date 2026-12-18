@@ -11,8 +11,10 @@
 // Actions: "check" — confirms the connection and the scopes granted.
 //          "products" — copies every product with its watch details (dial colour, case and
 //          strap material, movement… the fields behind the shop's filters) into
-//          shopify_products and links each one to its Lightspeed product. It runs one bulk
-//          export; if the export is not ready in time, the next call picks it up.
+//          shopify_products and links each one to its Lightspeed product, with the product's
+//          featured image (shopify_products.image_url, which the Stock page's Reorder list shows
+//          through product_photos). It runs one bulk export; if the export is not ready in time,
+//          the next call picks it up.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const SHOP = "timekeeper-kw.myshopify.com";
@@ -54,6 +56,7 @@ const WATCH_FIELDS: Record<string, string> = {
 };
 
 const BULK_QUERY = `{ products { edges { node { id handle title vendor status productType tags updatedAt
+  featuredMedia { preview { image { url } } }
   variants { edges { node { id sku price } } }
   metafields(namespace: "watch") { edges { node { id key type value
     reference { ... on Metaobject { label: field(key: "label") { value } } } } } }
@@ -76,7 +79,8 @@ function parseExport(jsonl: string) {
     if (o.__parentId) children.push(o);
     else products.set(o.id, { shopify_id: o.id, handle: o.handle, title: o.title, vendor: o.vendor, status: o.status,
       product_type: o.productType || null, tags: o.tags ?? [], skus: [] as string[], price: null as number | null,
-      attributes: {} as Record<string, unknown>, shopify_updated_at: o.updatedAt });
+      attributes: {} as Record<string, unknown>, shopify_updated_at: o.updatedAt,
+      image_url: o.featuredMedia?.preview?.image?.url ?? null });
   }
   for (const c of children) {
     const p = products.get(c.__parentId as string);
@@ -139,7 +143,9 @@ Deno.serve(async (req: Request) => {
     try {
       const { token } = await accessToken();
       let op = await currentBulk(token);
-      const ours = (o: Bulk | null) => !!o && (o.query ?? "").includes('metafields(namespace: "watch")');
+      // an export started before images were asked for is not ours: it has no image_url
+      const ours = (o: Bulk | null) => !!o && (o.query ?? "").includes('metafields(namespace: "watch")')
+        && (o.query ?? "").includes("featuredMedia");
       const fresh = (o: Bulk | null) => !!o && Date.now() - Date.parse(o.createdAt) < 3 * 3600_000;
       // start a new export unless ours is running, or finished within the last three hours
       if (!(ours(op) && (["CREATED", "RUNNING"].includes(op!.status) || (op!.status === "COMPLETED" && fresh(op))))) {
