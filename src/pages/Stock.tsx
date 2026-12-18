@@ -1,9 +1,11 @@
 import { Fragment, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
-import { RefreshCw, PlugZap, AlertTriangle, ChevronUp, ChevronDown } from 'lucide-react';
+import { RefreshCw, PlugZap, AlertTriangle, ChevronUp, ChevronDown, LayoutGrid, Table2 } from 'lucide-react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { Badge, Spinner } from '../components/ui';
 import { formatKD } from '../lib/format';
 import { useAuth } from '../context/AuthContext';
+import { BrandCards, BrandPage } from '../components/BrandStock';
 
 interface StockRow {
   product_id: string; outlet: string; sku: string | null; name: string; brand: string | null;
@@ -45,6 +47,25 @@ const movementStyle: Record<Movement, { label: string; cls: string }> = {
 
 const CALLBACK_URL = 'https://ttshgrujnycapugrmyxs.supabase.co/functions/v1/lightspeed-oauth-callback';
 
+function SortTh({ col, label, sort, onSort, className = '' }: {
+  col: string; label: string;
+  sort: { col: string; asc: boolean } | null;
+  onSort: (col: string) => void;
+  className?: string;
+}) {
+  return (
+    <th
+      className={`px-4 py-3 cursor-pointer select-none hover:text-slate-800 whitespace-nowrap ${className}`}
+      onClick={() => onSort(col)}
+    >
+      <span className="inline-flex items-center gap-0.5">
+        {label}
+        {sort?.col === col && (sort.asc ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
+      </span>
+    </th>
+  );
+}
+
 export default function StockPage() {
   const { role } = useAuth();
   const canSync = ['admin', 'manager'].includes(role ?? '');
@@ -65,9 +86,22 @@ export default function StockPage() {
   const [history, setHistory] = useState<HistPoint[]>([]);
   const [selDay, setSelDay] = useState<number | null>(null);
   const [clientId, setClientId] = useState('');
+  const [oauthState] = useState(() => `tkonline-${Date.now()}`);
+  // Brands: cards (4.2.0) or the old table; ?brand= opens one brand, ?tab=reorder its Reorder list
+  const [brandMode, setBrandMode] = useState<'cards' | 'table'>(() => {
+    try { return localStorage.getItem('tk:stock-brands') === 'table' ? 'table' : 'cards'; } catch { return 'cards'; }
+  });
+  const chooseBrandMode = (m: 'cards' | 'table') => {
+    setBrandMode(m);
+    try { localStorage.setItem('tk:stock-brands', m); } catch { /* private window */ }
+  };
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const openBrand = params.get('brand');
+  const brandTab = params.get('tab') === 'reorder' ? 'reorder' : 'overview';
 
   async function load() {
-    setLoading(true);
     /* The five reads do not depend on one another, so they go out together;
        only the pages within each table follow one after the other. One after
        another, the page waited for the sum of them rather than the slowest. */
@@ -121,7 +155,8 @@ export default function StockPage() {
     setLoading(false);
   }
 
-  useEffect(() => { load(); }, []);
+  // first read; state changes only when its answers arrive
+  useEffect(() => { void Promise.resolve().then(load); }, []);
 
   async function syncNow() {
     setSyncing(true);
@@ -131,6 +166,7 @@ export default function StockPage() {
     else if (data?.error) setSyncMsg(`Sync failed: ${data.error}`);
     else setSyncMsg(`Synced ${data?.products ?? '?'} products ✓`);
     setSyncing(false);
+    setLoading(true);
     load();
   }
 
@@ -262,22 +298,13 @@ export default function StockPage() {
   ) => (col: string) =>
     setter((s) => (s?.col === col ? (s.asc ? { col, asc: false } : null) : { col, asc: true }));
 
-  const SortTh = ({ col, label, sort, onSort, className = '' }: {
-    col: string; label: string;
-    sort: { col: string; asc: boolean } | null;
-    onSort: (col: string) => void;
-    className?: string;
-  }) => (
-    <th
-      className={`px-4 py-3 cursor-pointer select-none hover:text-slate-800 whitespace-nowrap ${className}`}
-      onClick={() => onSort(col)}
-    >
-      <span className="inline-flex items-center gap-0.5">
-        {label}
-        {sort?.col === col && (sort.asc ? <ChevronUp size={12} /> : <ChevronDown size={12} />)}
-      </span>
-    </th>
-  );
+  if (openBrand) {
+    return (
+      <BrandPage brand={openBrand} tab={brandTab}
+        onTab={(t) => setParams(t === 'reorder' ? { brand: openBrand, tab: 'reorder' } : { brand: openBrand }, { replace: true })}
+        onBack={() => (location.key !== 'default' ? navigate(-1) : setParams({}))} />
+    );
+  }
 
   if (loading) return <Spinner />;
 
@@ -339,7 +366,7 @@ export default function StockPage() {
                 <input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="Client ID"
                   className="flex-1 px-3 py-2 rounded-lg border border-slate-300 text-sm" />
                 <a
-                  href={clientId ? `https://secure.retail.lightspeed.app/connect?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(CALLBACK_URL)}&state=tkonline-${Date.now()}` : undefined}
+                  href={clientId ? `https://secure.retail.lightspeed.app/connect?response_type=code&client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(CALLBACK_URL)}&state=${oauthState}` : undefined}
                   target="_blank" rel="noopener noreferrer"
                   className={`px-4 py-2 rounded-lg text-sm font-medium ${clientId ? 'bg-slate-900 text-white hover:bg-slate-700' : 'bg-slate-200 text-slate-400 pointer-events-none'}`}
                 >
@@ -510,10 +537,21 @@ export default function StockPage() {
                 </button>
               ))}
             </div>
+            {view === 'brands' && (
+              <div className="flex rounded-lg border border-slate-300 overflow-hidden text-sm" role="group" aria-label="Brands as">
+                {([['cards', 'Cards', LayoutGrid], ['table', 'Table', Table2]] as const).map(([m, label, Icon]) => (
+                  <button key={m} onClick={() => chooseBrandMode(m)} aria-pressed={brandMode === m}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 ${brandMode === m ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>
+                    <Icon size={14} aria-hidden /> {label}
+                  </button>
+                ))}
+              </div>
+            )}
             {view === 'products' && (
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search product, SKU, brand…"
                 className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm bg-white w-56" />
             )}
+            {!(view === 'brands' && brandMode === 'cards') && (<>
             <select value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)}
               className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm bg-white">
               <option>All</option>
@@ -532,9 +570,14 @@ export default function StockPage() {
             <div className="ml-auto text-sm text-slate-500 self-center">
               {view === 'brands' ? `${brandStats.length} brands` : `${products.length} products`}
             </div>
+            </>)}
           </div>
 
-          {view === 'brands' && (
+          {view === 'brands' && brandMode === 'cards' && (
+            <BrandCards onOpen={(b) => setParams({ brand: b })} />
+          )}
+
+          {view === 'brands' && brandMode === 'table' && (
             <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>

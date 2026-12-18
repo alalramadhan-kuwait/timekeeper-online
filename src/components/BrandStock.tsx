@@ -1,0 +1,555 @@
+/**
+ * Brands on the Stock page (4.2.0): a card per brand, and one brand's page with
+ * an Overview and a Reorder list.
+ *
+ * Every figure comes from one database function, brand_stock(): sales from the
+ * till itself (net of returns, the statuses lightspeed_sale_counts() counts),
+ * stock summed over every outlet (it can be negative: sold before it arrived),
+ * on order from the open purchase orders. Cost and margin come back only for
+ * the owners; a salesperson gets the two shops' sales only.
+ *
+ * Same language as Today (TodayBoard.tsx): labels and numbers, colour carries
+ * the meaning, a read that failed says "Didn't load" with Retry, never a zero.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronLeft, Watch, Pencil } from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { AsOf, BoardCard, Failed, HEX, Pill, Skeleton, type BoardTone } from './TodayBoard';
+import { coverText, coverTone, dayMonth, hhmm, modelName, n, pcs, short, signed, trend } from '../lib/brandStock';
+
+/* ------------------------------------------------------------------- types */
+
+export interface BrandCard {
+  brand: string;
+  logo_url: string | null;
+  stock_pcs: number; stock_kd: number;
+  sold30: number; kd30: number; sold_prev30: number; kd_prev30: number;
+  cover_weeks: number | null;
+  running_out: number;
+  t_watches: number; t_straps: number; t_acc: number; t_other: number;
+  dead_pcs: number; dead_kd: number;
+  oversold_pcs: number; oversold_models: number; oversold_on_order: number;
+  on_order_pcs: number;
+}
+
+export interface ReorderRow {
+  product_id: string; name: string; sku: string | null; image_url: string | null;
+  sold30: number; sold90: number; stock: number; on_order: number;
+  rate: number; weeks_left: number | null;
+  verdict: 'now' | 'soon' | 'enough' | 'wait';
+  qty: number | null;
+}
+
+interface Board {
+  as_of: string | null; sales_through: string | null; today: string;
+  shops_only: boolean; is_owner: boolean;
+  cards: BrandCard[];
+}
+
+export interface BrandDetail extends Board {
+  brand: string;
+  lead_weeks: number; lead_set: boolean; can_edit_lead: boolean;
+  margin30: number | null;
+  channels: { online: number; avenues: number; time_gallery: number; other: number };
+  running_out: { product_id: string; name: string; sku: string | null; sold30: number; stock: number; on_order: number }[];
+  top90: { product_id: string; name: string; sku: string | null; sold90: number }[];
+  on_order: { pcs: number; pos: number; oldest: string | null; old_pcs: number };
+  lost90: number;
+  reorder: ReorderRow[];
+}
+
+/* ----------------------------------------------------------------- helpers */
+
+function typeLine(c: BrandCard): string {
+  const parts: string[] = [];
+  if (n(c.t_watches)) parts.push(`Watches ${pcs(n(c.t_watches))}`);
+  if (n(c.t_straps)) parts.push(`Straps ${pcs(n(c.t_straps))}`);
+  if (n(c.t_acc)) parts.push(`Acc ${pcs(n(c.t_acc))}`);
+  if (n(c.t_other)) parts.push(`Other ${pcs(n(c.t_other))}`);
+  return parts.join(' · ') || 'No stock';
+}
+
+const TILE: Record<BoardTone, string> = {
+  green: 'bg-[#dff5e8] text-[#0b5e36]',
+  red: 'bg-[#fde8e6] text-[#b42318]',
+  amber: 'bg-[#fff1d1] text-[#7a4b00]',
+  blue: 'bg-[#e3ecfd] text-[#1d4fb0]',
+  teal: 'bg-[#dcf3f1] text-[#0b6b63]',
+  grey: 'bg-[#f6f7f9] text-slate-700',
+};
+
+/** A read through brand_stock(): the answer, or why not. Keeps the last good answer. */
+function useBrandStock<T>(brand: string | null) {
+  const [data, setData] = useState<{ key: string; value: T; at: number } | null>(null);
+  const [error, setError] = useState<{ key: string; msg: string } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const gen = useRef(0);
+  const key = brand ?? '';
+  const start = useCallback(() => {
+    const g = ++gen.current;
+    const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timed out')), 20_000));
+    Promise.race([supabase.rpc('brand_stock', brand ? { p_brand: brand } : {}), timeout]).then(
+      ({ data: d, error: e }) => {
+        if (g !== gen.current) return;
+        if (e || !d) { setError({ key, msg: e?.message ?? 'no answer' }); setLoading(false); return; }
+        setData({ key, value: d as T, at: Date.now() }); setError(null); setLoading(false);
+      },
+      (e: unknown) => { if (g === gen.current) { setError({ key, msg: e instanceof Error ? e.message : String(e) }); setLoading(false); } },
+    );
+  }, [brand, key]);
+  const retry = useCallback(() => { setLoading(true); start(); }, [start]);
+  useEffect(() => { start(); }, [start]);
+  const value = data && data.key === key ? data : null;
+  return { value: value?.value ?? null, at: value?.at ?? null, error: error && error.key === key ? error.msg : null, loading, retry };
+}
+
+/* ------------------------------------------------------------------- logo */
+
+/* The shop's brand images are squares with the logo small in the middle, so
+   shown as they are the logo is a thumbnail. They are read once (the CDN allows
+   it), cut to what is not background and kept as a picture for the session.
+   If the cut cannot be made, the image is shown as it is. */
+type Trim = { src: string; ratio: number } | 'raw' | 'broken';
+const trimmed = new Map<string, Promise<Trim>>();
+function trimLogo(url: string): Promise<Trim> {
+  let p = trimmed.get(url);
+  if (!p) {
+    p = new Promise<Trim>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onerror = () => resolve('broken');
+      img.onload = () => {
+        try {
+          const w = img.naturalWidth, h = img.naturalHeight;
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          const g = c.getContext('2d');
+          if (!g || !w || !h) { resolve('raw'); return; }
+          g.drawImage(img, 0, 0);
+          const d = g.getImageData(0, 0, w, h).data;
+          const bg = [d[0], d[1], d[2], d[3]];
+          let x0 = w, y0 = h, x1 = -1, y1 = -1;
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const i = (y * w + x) * 4;
+              if (Math.max(Math.abs(d[i] - bg[0]), Math.abs(d[i + 1] - bg[1]), Math.abs(d[i + 2] - bg[2]), Math.abs(d[i + 3] - bg[3])) > 40) {
+                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+              }
+            }
+          }
+          if (x1 < 0) { resolve('raw'); return; }
+          const pad = Math.round(Math.max(x1 - x0, y1 - y0) * 0.04);
+          x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+          const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+          const out = document.createElement('canvas');
+          out.width = cw; out.height = ch;
+          out.getContext('2d')?.drawImage(c, x0, y0, cw, ch, 0, 0, cw, ch);
+          resolve({ src: out.toDataURL('image/png'), ratio: cw / ch });
+        } catch { resolve('raw'); }
+      };
+      img.src = url;
+    });
+    trimmed.set(url, p);
+  }
+  return p;
+}
+
+function Logo({ url, brand, height = 48, maxWidth = 180 }: { url: string | null; brand: string; height?: number; maxWidth?: number }) {
+  const [got, setGot] = useState<{ url: string; t: Trim } | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    trimLogo(url).then((t) => { if (live) setGot({ url, t }); });
+    return () => { live = false; };
+  }, [url]);
+  const t = got && got.url === url ? got.t : null;
+  if (!url || t === 'broken') {
+    return <span className="truncate px-2 text-[20px] font-extrabold uppercase tracking-[0.08em] text-slate-800">{brand}</span>;
+  }
+  if (!t) return <span className="block" style={{ height }} role="img" aria-label={brand} />;
+  if (t === 'raw') return <img src={url} alt={brand} style={{ height, maxWidth }} className="object-contain mix-blend-multiply" />;
+  // a long logo is held to the width, a tall one to the height
+  const h = Math.min(height, maxWidth / t.ratio);
+  return <img src={t.src} alt={brand} style={{ height: Math.round(h), width: Math.round(h * t.ratio) }} className="mix-blend-multiply" />;
+}
+
+/* ------------------------------------------------------------------ cards */
+
+type SortKey = 'sales' | 'running' | 'dead';
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: 'sales', label: 'Sales 30d' },
+  { key: 'running', label: 'Running out' },
+  { key: 'dead', label: 'Not selling' },
+];
+
+function Tile({ label, tone = 'grey', big, unit, sub }: { label: string; tone?: BoardTone; big: string; unit?: string; sub: ReactNode }) {
+  return (
+    <div className={`flex min-w-0 flex-col gap-0.5 rounded-[14px] px-3 py-2.5 ${TILE[tone]}`}>
+      <span className="text-[12px] font-bold uppercase tracking-[0.05em] opacity-80">{label}</span>
+      <span className="text-[24px] font-extrabold leading-tight tabular-nums">
+        {big}{unit && <span className="text-[13px] font-semibold opacity-70"> {unit}</span>}
+      </span>
+      <span className="text-[13px] leading-snug tabular-nums opacity-90">{sub}</span>
+    </div>
+  );
+}
+
+function Card({ c, onOpen }: { c: BrandCard; onOpen: (brand: string) => void }) {
+  const cover = coverTone(c.cover_weeks == null ? null : n(c.cover_weeks));
+  const t = trend(n(c.kd30), n(c.kd_prev30));
+  const run = n(c.running_out);
+  const runTone: BoardTone = run === 0 ? 'grey' : cover.tone === 'amber' ? 'amber' : 'red';
+  const over = n(c.oversold_pcs);
+  return (
+    <button type="button" onClick={() => onOpen(c.brand)} aria-label={`${c.brand}: open`}
+      className="flex flex-col overflow-hidden rounded-[20px] border border-slate-200/80 bg-white text-left shadow-sm transition hover:border-slate-400 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900">
+      <div className="flex h-16 w-full items-center justify-center border-b border-[#eef1f4] px-3">
+        <Logo url={c.logo_url} brand={c.brand} />
+      </div>
+      <div className="flex w-full flex-col gap-2 p-3">
+        <div className="grid grid-cols-2 gap-2">
+          <Tile label="Stock" big={pcs(n(c.stock_pcs))} unit="pcs" sub={`${short(n(c.stock_kd))} KD`} />
+          <Tile label="Sold · 30d" big={pcs(n(c.sold30))} unit="pcs"
+            sub={<>{short(n(c.kd30))} KD {t && <span className={`whitespace-nowrap font-bold ${t.tone === 'green' ? 'text-[#0e8a4f]' : t.tone === 'red' ? 'text-[#d92d20]' : 'text-slate-500'}`}>{t.text}</span>}</>} />
+          <Tile label="Cover" tone={cover.tone} big={coverText(c.cover_weeks == null ? null : n(c.cover_weeks))} sub={cover.label} />
+          <Tile label="Running out" tone={runTone} big={String(run)} sub="models" />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-1 text-[13px]">
+          <span className="text-slate-500">{typeLine(c)}</span>
+          {n(c.dead_pcs) > 0 && <span className="font-bold text-[#8a5300]">Not selling {pcs(n(c.dead_pcs))} · {short(n(c.dead_kd))} KD</span>}
+        </div>
+        {over > 0 && (
+          <div className="rounded-[10px] bg-[#fde8e6] px-2.5 py-1.5 text-[13px] font-bold text-[#b42318]">
+            Oversold {pcs(over)} · {n(c.oversold_models)} {n(c.oversold_models) === 1 ? 'model' : 'models'} · {n(c.oversold_on_order) > 0 ? `${n(c.oversold_on_order)} on order` : 'none on order'}
+          </div>
+        )}
+      </div>
+    </button>
+  );
+}
+
+export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
+  const { value, at, error, loading, retry } = useBrandStock<Board>(null);
+  const [sort, setSort] = useState<SortKey>('sales');
+  const cards = useMemo(() => {
+    const list = [...(value?.cards ?? [])];
+    if (sort === 'running') list.sort((a, b) => n(b.running_out) - n(a.running_out) || n(b.kd30) - n(a.kd30));
+    if (sort === 'dead') list.sort((a, b) => n(b.dead_kd) - n(a.dead_kd));
+    return list;
+  }, [value, sort]);
+
+  if (!value) {
+    return (
+      <BoardCard id="brands" label="Brands" busy={loading}>
+        {error ? <Failed error={error} busy={loading} onRetry={retry} /> : <Skeleton rows={4} />}
+      </BoardCard>
+    );
+  }
+  return (
+    <section aria-label="Brands">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-[13px] text-slate-500">by {SORTS.find((s) => s.key === sort)?.label.toLowerCase()}</span>
+        {value.shops_only && <Pill tone="blue">Shops only</Pill>}
+        {error && at && <AsOf at={hhmm(at)} busy={loading} onRetry={retry} error={error} />}
+        <div className="ml-auto flex gap-1.5" role="group" aria-label="Sort brands">
+          {SORTS.map((s) => (
+            <button key={s.key} type="button" onClick={() => setSort(s.key)} aria-pressed={sort === s.key}
+              className={`min-h-[44px] rounded-full px-3.5 text-[14px] font-semibold ${sort === s.key ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
+              {s.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {cards.length === 0
+        ? <BoardCard id="brands-none" label="Brands"><p className="mt-2 text-[15px] text-slate-500">No stock or sales</p></BoardCard>
+        : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {cards.map((c) => <Card key={c.brand} c={c} onOpen={onOpen} />)}
+          </div>
+        )}
+    </section>
+  );
+}
+
+/* ----------------------------------------------------------- brand detail */
+
+const VERDICT: Record<ReorderRow['verdict'], { label: string; tone: BoardTone }> = {
+  now: { label: 'Order now', tone: 'red' },
+  soon: { label: 'Soon', tone: 'amber' },
+  enough: { label: 'Enough', tone: 'green' },
+  wait: { label: 'Wait', tone: 'grey' },
+};
+
+function Figure({ value, label, tone }: { value: string; label: string; tone?: BoardTone }) {
+  return (
+    <div className="flex flex-col items-center">
+      <span className={`text-[22px] font-extrabold tabular-nums ${tone === 'green' ? 'text-[#0e8a4f]' : tone === 'red' ? 'text-[#d92d20]' : tone === 'amber' ? 'text-[#b26b00]' : ''}`}>{value}</span>
+      <span className="text-[12px] text-slate-500">{label}</span>
+    </div>
+  );
+}
+
+function SmallTile({ label, big, sub, tone = 'white' }: { label: string; big: string; sub: ReactNode; tone?: 'white' | BoardTone }) {
+  const cls = tone === 'white' ? 'bg-white text-slate-900 border border-slate-200/80' : TILE[tone];
+  return (
+    <div className={`flex min-w-0 flex-col rounded-[16px] p-3 shadow-sm ${cls}`}>
+      <span className={`text-[12px] font-bold uppercase tracking-[0.04em] ${tone === 'white' ? 'text-slate-500' : ''}`}>{label}</span>
+      <span className="text-[22px] font-extrabold tabular-nums">{big}</span>
+      <span className={`text-[13px] tabular-nums ${tone === 'white' ? 'text-slate-500' : ''}`}>{sub}</span>
+    </div>
+  );
+}
+
+function Overview({ d }: { d: BrandDetail }) {
+  const card = d.cards[0];
+  const cover = coverTone(card?.cover_weeks == null ? null : n(card.cover_weeks));
+  const ch = d.channels;
+  const parts = [
+    ...(d.shops_only ? [] : [{ key: 'online', label: 'Online + WA', v: n(ch.online), color: HEX.blue }]),
+    { key: 'avenues', label: 'Avenues', v: n(ch.avenues), color: HEX.green },
+    { key: 'tg', label: 'Time Gallery', v: n(ch.time_gallery), color: '#b26b00' },
+    ...(n(ch.other) !== 0 ? [{ key: 'other', label: 'Other', v: n(ch.other), color: HEX.grey }] : []),
+  ];
+  const chTotal = parts.reduce((s, p) => s + Math.max(p.v, 0), 0);
+  const topMax = Math.max(1, ...d.top90.map((t) => n(t.sold90)));
+  const oldPo = d.on_order.oldest && n(d.on_order.old_pcs) > 0;
+  return (
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <BoardCard id="brand-out" label={`Running out · ${d.running_out.length}`}
+        lead={<span className="h-2.5 w-2.5 rounded-full" style={{ background: d.running_out.length ? HEX.red : HEX.grey }} aria-hidden />}>
+        {d.running_out.length === 0
+          ? <p className="mt-2 text-[15px] font-semibold text-slate-500">None</p>
+          : (
+            <ul className="mt-1">
+              {d.running_out.map((o) => (
+                <li key={o.product_id} className="grid min-h-[44px] grid-cols-[minmax(0,1fr)_auto_64px] items-center gap-2 border-b border-slate-100 last:border-0">
+                  <span className="py-1.5 text-[15px] font-semibold leading-tight">{modelName(o.name, d.brand)}{o.sku ? <span className="font-normal text-slate-400"> · {o.sku}</span> : null}</span>
+                  <span className="text-right text-[13px] text-slate-500 tabular-nums">{pcs(n(o.sold30))} sold</span>
+                  <Pill tone={n(o.stock) < 0 ? 'red' : 'amber'}>{signed(n(o.stock))}</Pill>
+                </li>
+              ))}
+            </ul>
+          )}
+        {d.running_out.some((o) => n(o.stock) < 0) && <p className="mt-1.5 text-[12px] text-slate-500">− = sold, not received</p>}
+      </BoardCard>
+
+      <BoardCard id="brand-where" label="Where it sells · 30d">
+        {chTotal === 0
+          ? <p className="mt-2 text-[15px] font-semibold text-slate-500">No sales</p>
+          : (
+            <>
+              <div className="mt-2.5 flex h-3.5 gap-[3px]" aria-hidden>
+                {parts.filter((p) => p.v > 0).map((p) => <span key={p.key} className="block rounded" style={{ flex: `${p.v} 1 0`, background: p.color }} />)}
+              </div>
+              <div className="mt-2.5 grid gap-1.5 text-[13px]" style={{ gridTemplateColumns: `repeat(${parts.length}, minmax(0, 1fr))` }}>
+                {parts.map((p) => (
+                  <span key={p.key}><b className="text-[17px] tabular-nums" style={{ color: p.color }}>{pcs(p.v)}</b><br />{p.label}</span>
+                ))}
+              </div>
+            </>
+          )}
+        {d.shops_only && <p className="mt-2"><Pill tone="blue">Shops only</Pill></p>}
+      </BoardCard>
+
+      <BoardCard id="brand-top" label="Top · 90 days">
+        {d.top90.length === 0
+          ? <p className="mt-2 text-[15px] font-semibold text-slate-500">No sales</p>
+          : (
+            <ul className="mt-1">
+              {d.top90.map((t) => (
+                <li key={t.product_id} className="grid min-h-[40px] grid-cols-[minmax(0,1fr)_96px_40px] items-center gap-2">
+                  <span className="py-1 text-[15px] font-semibold leading-tight">{modelName(t.name, d.brand)}{t.sku ? <span className="font-normal text-slate-400"> · {t.sku}</span> : null}</span>
+                  <span className="relative block h-2 rounded-full bg-[#edf1f5]" aria-hidden>
+                    <span className="absolute inset-y-0 left-0 block rounded-full bg-slate-900" style={{ width: `${Math.round((n(t.sold90) / topMax) * 100)}%` }} />
+                  </span>
+                  <span className="text-right text-[14px] font-extrabold tabular-nums">{pcs(n(t.sold90))}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+      </BoardCard>
+
+      <div className="grid grid-cols-2 gap-2 self-start">
+        <SmallTile label="On order" big={pcs(n(d.on_order.pcs))}
+          tone={oldPo ? 'amber' : 'white'}
+          sub={n(d.on_order.pos) === 0 ? 'no open POs'
+            : <>pcs · {n(d.on_order.pos)} {n(d.on_order.pos) === 1 ? 'PO' : 'POs'}{d.on_order.oldest && <><br />oldest {dayMonth(d.on_order.oldest)}</>}</>} />
+        <SmallTile label="Stock" big={pcs(n(card?.stock_pcs))} sub={`pcs · ${short(n(card?.stock_kd))} KD`} />
+        <SmallTile label="Not selling" big={pcs(n(card?.dead_pcs))} sub={`pcs · ${short(n(card?.dead_kd))} KD`} tone={n(card?.dead_pcs) > 0 ? 'amber' : 'white'} />
+        <SmallTile label="Lost sales" big={pcs(n(d.lost90))} sub="90 days" />
+        <SmallTile label="Cover" big={coverText(card?.cover_weeks == null ? null : n(card.cover_weeks))} sub={cover.label} tone={cover.tone} />
+        {n(card?.oversold_pcs) > 0 && <SmallTile label="Oversold" big={pcs(n(card?.oversold_pcs))} sub={`pcs · ${n(card?.oversold_models)} models`} tone="red" />}
+      </div>
+    </div>
+  );
+}
+
+function Photo({ url, name }: { url: string | null; name: string }) {
+  const [broken, setBroken] = useState(false);
+  if (!url || broken) {
+    return (
+      <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl bg-[#f6f7f9] text-slate-300" aria-label="No photo" role="img">
+        <Watch size={28} strokeWidth={1.75} aria-hidden />
+      </span>
+    );
+  }
+  return <img src={url} alt={name} loading="lazy" onError={() => setBroken(true)} className="h-16 w-16 shrink-0 rounded-xl bg-[#f6f7f9] object-contain" />;
+}
+
+function weeksText(r: ReorderRow): string {
+  if (r.verdict === 'wait') return 'no sale 30d';
+  if (n(r.stock) < 0 && n(r.stock) + n(r.on_order) <= 0) return 'oversold';
+  if (r.weeks_left == null) return '—';
+  const w = n(r.weeks_left);
+  return w < 1 ? '<1 wk left' : w > 52 ? '52+ wk left' : `${Math.floor(w)} wk left`;
+}
+
+function ReorderLine({ r, brand }: { r: ReorderRow; brand: string }) {
+  const v = VERDICT[r.verdict];
+  const name = modelName(r.name, brand);
+  return (
+    <li className="grid grid-cols-[64px_minmax(0,1fr)_88px] items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
+      <Photo url={r.image_url} name={name} />
+      <div className="flex min-w-0 flex-col gap-[3px]">
+        <span className="text-[15px] font-semibold leading-tight">{name}{r.sku ? <span className="font-normal text-slate-400"> · {r.sku}</span> : null}</span>
+        <span className="text-[12.5px] text-slate-600 tabular-nums">
+          Sold <b>{pcs(n(r.sold30))}</b> · Stock <b className={n(r.stock) < 0 ? 'text-[#b42318]' : ''}>{signed(n(r.stock))}</b>
+          {n(r.on_order) > 0 && <> · On order <b>{pcs(n(r.on_order))}</b></>} · {weeksText(r)}
+        </span>
+      </div>
+      <div className="flex flex-col items-center gap-[3px] text-center">
+        <Pill tone={v.tone} className="w-full !px-1 !text-[12px]">{v.label}</Pill>
+        <span className="text-[18px] font-extrabold tabular-nums">{r.qty ? `+${pcs(n(r.qty))}` : '—'}</span>
+      </div>
+    </li>
+  );
+}
+
+function LeadTime({ d, onSaved }: { d: BrandDetail; onSaved: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [weeks, setWeeks] = useState(String(d.lead_weeks));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    const w = Math.round(Number(weeks));
+    if (!Number.isFinite(w) || w < 1 || w > 52) { setErr('1–52'); return; }
+    setBusy(true); setErr(null);
+    const { error } = await supabase.from('brand_lead_times').upsert({ brand: d.brand, weeks: w, updated_at: new Date().toISOString() });
+    setBusy(false);
+    if (error) { setErr("Didn't save"); return; }
+    setEditing(false); onSaved();
+  };
+  if (!editing) {
+    return (
+      <div className="flex min-h-[44px] items-center gap-2 px-1 text-[14px] text-slate-600">
+        <span>Lead time <b className="text-slate-900 tabular-nums">{d.lead_weeks} wk</b>{!d.lead_set && <span className="text-slate-400"> · default</span>}</span>
+        {d.can_edit_lead && (
+          <button type="button" onClick={() => { setWeeks(String(d.lead_weeks)); setEditing(true); }} aria-label="Change lead time"
+            className="ml-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-[14px] font-semibold text-slate-700 hover:bg-slate-50">
+            <Pencil size={14} aria-hidden /> Edit
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="flex min-h-[44px] flex-wrap items-center gap-2 px-1 text-[14px]">
+      <label className="flex items-center gap-2">Lead time
+        <input type="number" inputMode="numeric" min={1} max={52} value={weeks} onChange={(e) => setWeeks(e.target.value)}
+          className="h-11 w-20 rounded-xl border border-slate-300 px-3 text-[16px] tabular-nums" /> wk
+      </label>
+      {err && <span className="font-bold text-[#b42318]">{err}</span>}
+      <div className="ml-auto flex gap-2">
+        <button type="button" onClick={() => setEditing(false)} className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 font-semibold text-slate-700">Cancel</button>
+        <button type="button" onClick={save} disabled={busy} className="min-h-[44px] rounded-xl bg-slate-900 px-4 font-semibold text-white disabled:opacity-60">Save</button>
+      </div>
+    </div>
+  );
+}
+
+function Reorder({ d, onSaved }: { d: BrandDetail; onSaved: () => void }) {
+  const [showWait, setShowWait] = useState(false);
+  const active = d.reorder.filter((r) => r.verdict !== 'wait');
+  const waiting = d.reorder.filter((r) => r.verdict === 'wait');
+  const toOrder = d.reorder.filter((r) => r.qty && (r.verdict === 'now' || r.verdict === 'soon'));
+  const total = toOrder.reduce((s, r) => s + n(r.qty), 0);
+  return (
+    <div className="mx-auto flex max-w-3xl flex-col gap-3">
+      <div className="flex items-baseline justify-between rounded-2xl bg-slate-900 px-4 py-3 text-white">
+        <span className="text-[14px] font-semibold">To order</span>
+        <span className="text-[26px] font-extrabold tabular-nums">{pcs(total)} <span className="text-[14px] font-semibold text-slate-300">pcs · {toOrder.length} {toOrder.length === 1 ? 'model' : 'models'}</span></span>
+      </div>
+      <LeadTime d={d} onSaved={onSaved} />
+      {d.shops_only && <p><Pill tone="blue">Shops only</Pill></p>}
+      <div className="rounded-[20px] border border-slate-200/80 bg-white px-3 shadow-sm">
+        {active.length === 0 && waiting.length === 0 && <p className="py-4 text-[15px] font-semibold text-slate-500">No models</p>}
+        <ul>{active.map((r) => <ReorderLine key={r.product_id} r={r} brand={d.brand} />)}</ul>
+        {waiting.length > 0 && (
+          <>
+            <button type="button" onClick={() => setShowWait((v) => !v)} aria-expanded={showWait}
+              className={`flex min-h-[48px] w-full items-center justify-between text-[14px] font-semibold text-slate-600 ${active.length ? 'border-t border-slate-100' : ''}`}>
+              <span><Pill tone="grey">Wait</Pill> <span className="ml-1 tabular-nums">{pcs(waiting.length)} models · {pcs(waiting.reduce((s, r) => s + Math.max(n(r.stock), 0), 0))} pcs</span></span>
+              <span>{showWait ? 'Hide' : 'Show'}</span>
+            </button>
+            {showWait && <ul className="border-t border-slate-100">{waiting.map((r) => <ReorderLine key={r.product_id} r={r} brand={d.brand} />)}</ul>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function BrandPage({ brand, tab, onTab, onBack }: {
+  brand: string; tab: 'overview' | 'reorder'; onTab: (t: 'overview' | 'reorder') => void; onBack: () => void;
+}) {
+  const { value: d, at, error, loading, retry } = useBrandStock<BrandDetail>(brand);
+  const card = d?.cards[0];
+  const t = card ? trend(n(card.kd30), n(card.kd_prev30)) : null;
+  const cover = coverTone(card?.cover_weeks == null ? null : n(card.cover_weeks));
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={onBack}
+          className="-ml-1 inline-flex min-h-[44px] items-center gap-1 rounded-xl px-1 text-[15px] font-semibold text-slate-600 hover:text-slate-900">
+          <ChevronLeft size={20} strokeWidth={2.5} aria-hidden /> Brands
+        </button>
+        <div className="ml-auto flex items-center gap-2">
+          {d && error && at && <AsOf at={hhmm(at)} busy={loading} onRetry={retry} error={error} />}
+        </div>
+      </div>
+
+      {!d ? (
+        <BoardCard id="brand" label={brand} busy={loading}>
+          {error ? <Failed error={error} busy={loading} onRetry={retry} /> : <Skeleton rows={4} />}
+        </BoardCard>
+      ) : (
+        <>
+          <section aria-label={brand} className="flex flex-col gap-3 rounded-[20px] border border-slate-200/80 bg-white px-4 py-3.5 shadow-sm">
+            <div className="flex h-14 items-center justify-center"><Logo url={card?.logo_url ?? null} brand={brand} height={54} maxWidth={240} /></div>
+            {card ? (
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <Figure value={pcs(n(card.sold30))} label="sold 30d" />
+                <Figure value={short(n(card.kd30))} label={t ? `KD 30d · ${t.text}` : 'KD 30d'} />
+                {d.is_owner && d.margin30 != null
+                  ? <Figure value={`${Math.round(n(d.margin30))}%`} label="margin 30d" tone={n(d.margin30) >= 40 ? 'green' : n(d.margin30) >= 20 ? 'amber' : 'red'} />
+                  : <Figure value={coverText(card.cover_weeks == null ? null : n(card.cover_weeks))} label="cover" tone={cover.tone} />}
+              </div>
+            ) : <p className="text-center text-[15px] font-semibold text-slate-500">No stock or sales</p>}
+          </section>
+
+          <div className="grid grid-cols-2 rounded-2xl bg-slate-200/70 p-1" role="tablist" aria-label="Brand view">
+            {(['overview', 'reorder'] as const).map((k) => (
+              <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => onTab(k)}
+                className={`min-h-[44px] rounded-xl text-[15px] font-semibold capitalize ${tab === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}>
+                {k}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'overview' ? <Overview d={d} /> : <Reorder d={d} onSaved={retry} />}
+        </>
+      )}
+      <p className="sr-only" aria-live="polite">{loading ? 'Loading' : ''}</p>
+    </div>
+  );
+}
