@@ -1,10 +1,20 @@
 [
   {
-    "version": "4.1.4",
-    "date": "2026-12-14",
+    "version": "4.2.1",
+    "date": "2026-12-18",
     "title": "Marketing projects removed from the Inbox",
     "changes": [
       "The Marketing projects row is gone from the owners' Inbox. It was never used, so nothing is lost."
+    ]
+  },
+  {
+    "version": "4.2.0",
+    "date": "2026-12-18",
+    "title": "Brands as cards, and what to reorder",
+    "changes": [
+      "Stock → Brands shows a card for each brand with its logo: stock, sold in 30 days, weeks of cover, models running out and pieces not selling. The old table is one tap away.",
+      "Tap a brand for its page: where it sells, its top models, what is on order and lost sales.",
+      "Reorder lists every model with its photo and says Order now, Soon, Enough or Wait, with how many to order."
     ]
   },
   {
