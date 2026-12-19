@@ -1,5 +1,14 @@
 [
   {
+    "version": "4.3.0",
+    "date": "2026-12-19",
+    "title": "Invite by email",
+    "changes": [
+      "Settings → Add employee account → Invite by email: the new person gets an email, opens Timekeeper Online and sets her own password.",
+      "An invite can be linked straight to the person's employee record."
+    ]
+  },
+  {
     "version": "4.2.1",
     "date": "2026-12-18",
     "title": "Marketing projects removed from the Inbox",

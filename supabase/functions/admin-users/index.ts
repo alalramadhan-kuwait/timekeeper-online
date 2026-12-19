@@ -1,4 +1,4 @@
-// Admin/manager user management: list, create, edit, delete accounts, change roles & passwords.
+// Admin/manager user management: list, create, invite, edit, delete accounts, change roles & passwords.
 // Managers cannot create/modify/delete admin accounts or grant the admin role.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -26,7 +26,7 @@ Deno.serve(async (req: Request) => {
   if (!["admin", "manager"].includes(callerRole)) return json({ error: "Admins and managers only" }, 403);
   const isManager = callerRole === "manager";
 
-  let body: { action?: string; email?: string; password?: string; full_name?: string; role?: string; user_id?: string; page_access?: string[] | null; sales_name?: string | null };
+  let body: { action?: string; email?: string; password?: string; full_name?: string; role?: string; user_id?: string; page_access?: string[] | null; sales_name?: string | null; employee_id?: string | null };
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
 
   if (body.action === "list") {
@@ -65,6 +65,37 @@ Deno.serve(async (req: Request) => {
     // make sure the profile row matches even if the trigger defaulted differently
     await admin.from("profiles").upsert({ id: data.user.id, full_name: body.full_name ?? body.email, role: body.role });
     return json({ ok: true, user_id: data.user.id });
+  }
+
+  // Invite by email: the person gets an email, opens TK Online from it and sets
+  // her own password there (user_metadata.needs_password shows that screen).
+  // Optionally links the new login to an employee record that has none yet.
+  if (body.action === "invite") {
+    if (!body.email || !body.role) return json({ error: "email and role are required" }, 400);
+    if (!body.email.includes("@")) return json({ error: "An invite needs a real email address" }, 400);
+    if (!VALID_ROLES.includes(body.role)) return json({ error: "Invalid role" }, 400);
+    if (isManager && body.role === "admin") return json({ error: "Only admins can invite admin accounts" }, 403);
+    const email = body.email.trim().toLowerCase();
+    let emp: { id: string; full_name: string; user_id: string | null } | null = null;
+    if (body.employee_id) {
+      const { data } = await admin.from("employees").select("id, full_name, user_id").eq("id", body.employee_id).maybeSingle();
+      if (!data) return json({ error: "Employee record not found" }, 400);
+      if (data.user_id) return json({ error: `${data.full_name} already has a login` }, 400);
+      emp = data;
+    }
+    const fullName = body.full_name?.trim() || emp?.full_name || email;
+    const redirectTo = Deno.env.get("TK_APP_URL") ?? "https://alalramadhan-kuwait.github.io/timekeeper-online/";
+    const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
+      redirectTo,
+      data: { full_name: fullName, role: body.role, needs_password: true },
+    });
+    if (error) return json({ error: error.message }, 400);
+    await admin.from("profiles").upsert({ id: data.user.id, full_name: fullName, role: body.role });
+    if (emp) {
+      const { error: linkErr } = await admin.from("employees").update({ user_id: data.user.id }).eq("id", emp.id).is("user_id", null);
+      if (linkErr) return json({ ok: true, user_id: data.user.id, warning: `Invited, but linking to ${emp.full_name} failed: ${linkErr.message}` });
+    }
+    return json({ ok: true, user_id: data.user.id, linked: emp?.full_name ?? null });
   }
 
   if (body.action === "set_role") {

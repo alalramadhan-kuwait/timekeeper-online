@@ -29,6 +29,10 @@ function TeamAccess({ staffRoster }: { staffRoster: string[] }) {
   const [newName, setNewName] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState('sales');
+  /* 'invite' emails the person a link to set her own password */
+  const [newMode, setNewMode] = useState<'password' | 'invite'>('invite');
+  const [newEmp, setNewEmp] = useState('');
+  const [noLogin, setNoLogin] = useState<{ id: string; full_name: string; location: string | null }[]>([]);
   const [pwFor, setPwFor] = useState<string | null>(null);
   const [pwValue, setPwValue] = useState('');
   const [editFor, setEditFor] = useState<string | null>(null);
@@ -60,6 +64,14 @@ function TeamAccess({ staffRoster }: { staffRoster: string[] }) {
     }
   }
   useEffect(() => { load(); }, []);
+
+  /* employee records with no login yet, for linking an invite */
+  async function loadNoLogin() {
+    const { data } = await supabase.from('employees').select('id, full_name, location')
+      .is('user_id', null).eq('status', 'Active').order('full_name');
+    setNoLogin((data ?? []) as { id: string; full_name: string; location: string | null }[]);
+  }
+  useEffect(() => { (async () => { await loadNoLogin(); })(); }, []);
 
   useEffect(() => {
     (async () => {
@@ -157,7 +169,19 @@ function TeamAccess({ staffRoster }: { staffRoster: string[] }) {
     }
   }
 
+  async function inviteUser() {
+    const email = newEmail.trim().toLowerCase();
+    if (!email.includes('@')) { setErr('An invite needs her real email address'); return; }
+    const emp = noLogin.find((e) => e.id === newEmp);
+    if (await call({ action: 'invite', email, full_name: newName.trim() || emp?.full_name || email, role: newRole, employee_id: newEmp || null })) {
+      setMsg(`Invite sent to ${email}${emp ? ` · linked to ${emp.full_name}` : ''}. She opens the email and sets her own password.`);
+      setNewEmail(''); setNewName(''); setNewEmp('');
+      load(); void loadNoLogin();
+    }
+  }
+
   async function createUser() {
+    if (newMode === 'invite') { await inviteUser(); return; }
     if (!newEmail || !newPassword) { setErr('Username and password are required'); return; }
     // simple usernames become name@time-keeper.com behind the scenes
     const email = newEmail.includes('@') ? newEmail.trim() : `${newEmail.trim().toLowerCase()}@time-keeper.com`;
@@ -354,13 +378,29 @@ function TeamAccess({ staffRoster }: { staffRoster: string[] }) {
       </div>
 
       <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Add employee account</h3>
+      <div className="inline-grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 mb-2" role="tablist" aria-label="How to add">
+        {(['invite', 'password'] as const).map((m) => (
+          <button key={m} type="button" role="tab" aria-selected={newMode === m} onClick={() => setNewMode(m)}
+            className={`min-h-[36px] px-3 rounded-md text-sm font-medium ${newMode === m ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}>
+            {m === 'invite' ? 'Invite by email' : 'Set a password'}
+          </button>
+        ))}
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 mb-2">
         <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Full name"
           className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm" />
         <input value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="Username (e.g. ahmad) or email" type="text"
           className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm" />
-        <input value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Temporary password (6+ chars)" type="text"
-          className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm" />
+        {newMode === 'password' ? (
+          <input value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Temporary password (6+ chars)" type="text"
+            className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm" />
+        ) : (
+          <select value={newEmp} onChange={(e) => { setNewEmp(e.target.value); const emp = noLogin.find((x) => x.id === e.target.value); if (emp && !newName) setNewName(emp.full_name); }}
+            aria-label="Employee record" className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm bg-white">
+            <option value="">Link to employee… (optional)</option>
+            {noLogin.map((e) => <option key={e.id} value={e.id}>{e.full_name}{e.location ? ` · ${e.location}` : ''}</option>)}
+          </select>
+        )}
         <select value={newRole} onChange={(e) => setNewRole(e.target.value)}
           className="px-3 py-1.5 rounded-lg border border-slate-300 text-sm bg-white">
           {assignableRoles.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
@@ -369,7 +409,7 @@ function TeamAccess({ staffRoster }: { staffRoster: string[] }) {
       <p className="text-xs text-slate-400 mb-2">{ROLE_HINT[newRole]}</p>
       <button onClick={createUser} disabled={busy}
         className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-slate-900 text-white text-sm font-medium hover:bg-slate-700 disabled:opacity-60">
-        <UserPlus size={13} /> {busy ? 'Working…' : 'Create account'}
+        <UserPlus size={13} /> {busy ? 'Working…' : newMode === 'invite' ? 'Send invite' : 'Create account'}
       </button>
     </div>
   );

@@ -3,6 +3,7 @@ import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-d
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout, { canAccessPath } from './components/Layout';
 import LoginPage from './components/LoginPage';
+import SetPasswordPage from './components/SetPasswordPage';
 import Dashboard from './pages/Dashboard';
 import ManagerDashboard from './pages/ManagerDashboard';
 import { Spinner } from './components/ui';
@@ -78,6 +79,8 @@ function Shell() {
   const { user, loading, role, pageAccess } = useAuth();
   if (loading) return <Spinner />;
   if (!user) return <LoginPage />;
+  // opened from an invite email: choose a password before anything else
+  if (user.user_metadata?.needs_password) return <SetPasswordPage />;
 
   // gate a route by page access; typing the URL is blocked too, not just the menu
   const g = (to: string, element: JSX.Element) =>
