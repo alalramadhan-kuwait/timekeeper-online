@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { dayPunctuality, punctualityTotals } from '../shared/punctuality';
+import { hoursStanding } from '../shared/labourLaw';
 import { scheduleFromRow, type ScheduleRow } from '../shared/schedule';
 import { formatHours } from '../shared/workedHours';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -222,8 +223,17 @@ export default function PerformancePage() {
     }, new Map<string, { days: number; times: number }>())]
       .sort((a, b) => b[1].days - a[1].days);
 
+    /* Expected against worked over the range (Kuwait Labour Law, shared/labourLaw):
+       the schedule decides what was owed, approved paid leave counts 8h a working
+       day, and a day never clocked out counts nothing until it is corrected. */
+    const todayK = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+    const firstDay = days ? sinceIso.slice(0, 10) : ([...byDay.keys()].sort()[0] ?? todayK);
+    const clockedByDay = new Map<string, number | null>(
+      [...byDay.keys()].map((d) => [d, hoursByDay.get(d) ?? null]));
+    const hours = hoursStanding(clockedByDay, (lv.data ?? []) as any[], schedules, firstDay, todayK);
+
     setData({
-      daysPresent, lateCount, hoursLate, hoursEarly, judged, fullDays, overtimeDays, shortDays, onTimePct, avgHours: daysPresent ? totalHours / daysPresent : 0, avgArrStr, lastClock, missedOut,
+      hours, daysPresent, lateCount, hoursLate, hoursEarly, judged, fullDays, overtimeDays, shortDays, onTimePct, avgHours: daysPresent ? totalHours / daysPresent : 0, avgArrStr, lastClock, missedOut,
       views: acts.length, activeDays: actDays.size, lastActive, topPages,
       editTotal: erows.length, byAction, topTables, recentEdits,
       leaveDays, pendingReq, leaveByType,
@@ -362,6 +372,12 @@ export default function PerformancePage() {
           {/* Attendance */}
           <SectionTitle>Attendance</SectionTitle>
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+            <Kpi icon={<Clock size={13} />} label="Hours worked / expected"
+              value={data.hours.expected === null ? formatHours(data.hours.worked, '0') : `${Math.round(data.hours.worked)} / ${Math.round(data.hours.expected)}`}
+              accent={data.hours.difference !== null && data.hours.difference < 0 ? 'text-rose-600' : undefined}
+              sub={data.hours.expected === null ? 'no schedule on record'
+                : `${data.hours.leave ? `incl. ${Math.round(data.hours.leave)}h leave · ` : ''}${data.hours.difference! < 0 ? `${Math.round(-data.hours.difference!)}h short` : 'on track'}`}
+              link="/attendance" />
             <Kpi icon={<Clock size={13} />} label="Days present" value={String(data.daysPresent)} link="/attendance" />
             <Kpi icon={<Clock size={13} />} label="Full days (8h)" value={`${data.fullDays}/${data.daysPresent}`} accent={data.daysPresent && data.fullDays === data.daysPresent ? 'text-emerald-600' : undefined} sub={data.shortDays ? `${data.shortDays} short (<6h)` : undefined} link="/attendance" />
             <Kpi icon={<Clock size={13} />} label="Overtime days (8:10+)" value={String(data.overtimeDays)} accent={data.overtimeDays ? 'text-emerald-600' : undefined} link="/attendance" />

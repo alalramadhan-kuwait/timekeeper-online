@@ -1,5 +1,16 @@
 [
   {
+    "version": "4.5.0",
+    "date": "2026-12-20",
+    "title": "Hours and leave by Kuwait labour law",
+    "changes": [
+      "My Portal shows your hours this month against what your schedule expects, with approved leave counted as worked.",
+      "Sick leave shows how many full-pay days are left this year, and the pay of the next day (¾, ½, ¼ or unpaid).",
+      "Performance shows hours worked against hours expected.",
+      "Head office is now scheduled Sunday to Thursday."
+    ]
+  },
+  {
     "version": "4.4.0",
     "date": "2026-12-20",
     "title": "Leave early or finish from home",

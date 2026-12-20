@@ -14,6 +14,7 @@ import { Spinner, Badge, leaveTypeColors as TYPE_BADGE } from '../components/ui'
 import { isEarlyLeave, LATE_STYLE } from '../lib/lateness';
 import { dayPunctuality, shiftTimesOn, type DayPunctuality, type LateClass } from '../shared/punctuality';
 import { scheduleFromRow, type Schedule, type ScheduleRow } from '../shared/schedule';
+import { hoursStanding, sickStanding } from '../shared/labourLaw';
 import { Bell } from 'lucide-react';
 import { pushSupported, pushEnabled, enablePush, isIosNotInstalled } from '../lib/push';
 import { dayHours, totalHours, type DayHours } from '../shared/workedHours';
@@ -57,7 +58,6 @@ const fmtDur = (aIso: string, bIso: string | null, now: number) => {
 };
 const fmtDate = (iso?: string | null) => (iso ? new Date(`${iso}`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kuwait' }) : '');
 // minutes-since-midnight of an instant in Kuwait time (for lateness maths)
-const STANDARD_DAY_HOURS = 8; // expected hours per working day
 
 /** A month of records folded into one entry per Kuwait day, hours and all. */
 const groupByDay = (records: Array<{ clock_in: string; clock_out: string | null }>) => {
@@ -577,18 +577,18 @@ export default function MyPortalPage() {
     const byDay = groupByDay(monthRecs);
     const judged = [...judgeDays(monthRecs).values()];
     const lateHours = judged.reduce((t, d) => t + (d.hoursLate ?? 0), 0); // hours past the grace window
-    let missingHours = 0; // cumulative shortfall below 8h on days that are finished
-    for (const day of byDay.values()) {
-      // A day still being worked is not short of anything yet, and a day nobody
-      // clocked out of is a correction to make rather than a shortfall to charge.
-      if (day.onTheFloor || day.unusableShifts > 0 || day.hours === null) continue;
-      if (day.hours > 0 && day.hours < STANDARD_DAY_HOURS) missingHours += STANDARD_DAY_HOURS - day.hours;
-    }
+    /* Expected against worked so far this month (Kuwait Labour Law, shared/labourLaw):
+       expected follows their own schedule, approved paid leave counts 8h a working
+       day, and a day never clocked out counts nothing until it is corrected. */
+    const today = todayKuwait();
+    const clockedByDay = new Map<string, number | null>(
+      [...byDay.entries()].map(([d, day]) => [d, day.unusableShifts > 0 ? null : day.hours]));
+    const standing = hoursStanding(clockedByDay, leaves, schedules, `${today.slice(0, 8)}01`, today);
     const days = byDay.size;
     const hours = totalHours([...byDay.values()]);
     const late = judged.filter((d) => (d.hoursLate ?? 0) > 0).length;
-    return { days, hours, onTime: Math.max(0, days - late), late, lateHours, missingHours };
-  }, [monthRecs, workStart, workEnd, graceMinutes, schedules]);
+    return { days, hours, onTime: Math.max(0, days - late), late, lateHours, standing };
+  }, [monthRecs, workStart, workEnd, graceMinutes, schedules, leaves]);
 
   // selected-month attendance summary for the history panel
   const histJudged = useMemo(() => judgeDays(histRecs), [histRecs, workStart, workEnd, graceMinutes, schedules]);
@@ -735,7 +735,14 @@ export default function MyPortalPage() {
           <div><dt className="text-xs text-slate-400 uppercase tracking-wide">Days present</dt><dd className="mt-1 text-xl font-bold text-slate-800">{monthStats.days} {monthStats.days === 1 ? 'day' : 'days'}</dd><dd className="text-[11px] text-slate-400">this month</dd></div>
           <div><dt className="text-xs text-slate-400 uppercase tracking-wide">On time</dt><dd className="mt-1 text-xl font-bold text-slate-800">{monthStats.onTime}<span className="text-sm font-medium text-slate-400">/{monthStats.days}</span></dd><dd className="text-[11px] text-slate-400">days</dd></div>
           <div><dt className="text-xs text-slate-400 uppercase tracking-wide">Late hours</dt><dd className={`mt-1 text-xl font-bold ${monthStats.lateHours > 0 ? 'text-amber-600' : 'text-slate-800'}`}>{hm(monthStats.lateHours)}</dd><dd className="text-[11px] text-slate-400">past grace</dd></div>
-          <div><dt className="text-xs text-slate-400 uppercase tracking-wide">Missing hours</dt><dd className={`mt-1 text-xl font-bold ${monthStats.missingHours > 0 ? 'text-rose-600' : 'text-slate-800'}`}>{hm(monthStats.missingHours)}</dd><dd className="text-[11px] text-slate-400">under {STANDARD_DAY_HOURS}h/day</dd></div>
+          <div><dt className="text-xs text-slate-400 uppercase tracking-wide">Hours this month</dt>
+            <dd className={`mt-1 text-xl font-bold ${(monthStats.standing.difference ?? 0) < 0 ? 'text-rose-600' : 'text-slate-800'}`}>
+              {hm(monthStats.standing.worked)}{monthStats.standing.expected !== null && <span className="text-sm font-medium text-slate-400"> / {hm(monthStats.standing.expected)}</span>}
+            </dd>
+            <dd className="text-[11px] text-slate-400">
+              {monthStats.standing.expected === null ? 'no schedule on record'
+                : `${monthStats.standing.leave > 0 ? `incl. ${hm(monthStats.standing.leave)} leave · ` : ''}${(monthStats.standing.difference ?? 0) < 0 ? `${hm(-(monthStats.standing.difference ?? 0))} short` : 'on track'}`}
+            </dd></div>
         </dl>
 
         {/* Today's punch — one horizontal strip */}
@@ -991,6 +998,7 @@ export default function MyPortalPage() {
               <div className="mt-5 pt-4 border-t border-slate-100">
                 <div className="text-sm font-medium text-slate-500">Sick Leave</div>
                 <div className="mt-0.5 text-slate-800"><span className="text-lg font-semibold">{leaveSummary.sickTaken}</span> <span className="text-sm text-slate-500">{leaveSummary.sickTaken === 1 ? 'day' : 'days'} taken</span></div>
+                <div className="text-[11px] text-slate-500">{(() => { const sk = sickStanding(leaveSummary.sickTaken); return sk.fullPayLeft > 0 ? `${sk.fullPayLeft} of 15 full-pay days left` : `next sick day: ${sk.next.label}`; })()}</div>
               </div>
 
               {showLeaveForm && (
