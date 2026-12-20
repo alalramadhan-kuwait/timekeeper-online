@@ -23,6 +23,7 @@ import {
 import { applyCorrection, isApplicable, type CorrectionRequest } from '../shared/attendanceCorrection';
 import { leaveBalance, leaveTypeOf, type LeaveBalance } from '../shared/portalRules';
 import { awayLabel, type TimeAway } from '../lib/timeAway';
+import { sickPayOn } from '../shared/labourLaw';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'action', label: 'Needs you' },
@@ -332,6 +333,12 @@ const KIND_CHIP: Record<string, string> = {
   'Finish from home': 'bg-violet-100 text-violet-800',
 };
 
+/* Which Art. 69 pay tier this sick leave falls in, from the days already used. */
+function sickPayLine(used: number, days: number): string {
+  const first = sickPayOn(used + 1).label, last = sickPayOn(used + Math.max(1, days)).label;
+  return first === last ? first.toLowerCase() : `${first.toLowerCase()} to ${last.toLowerCase()}`;
+}
+
 /* How much early leave this person has already had this month, so the owner
    approving one more sees the pattern, not just today's ask. */
 function AwayThisMonth({ employeeId, day }: { employeeId: string; day: string }) {
@@ -391,7 +398,7 @@ function RequestCard({ r, mine, busy, focused, leave, remark, onRemark, onDecide
 
   /* For a sick request: which sick day of the year this would be, and whether a note came with it. */
   const leaveLine = leave && leaveType === 'Sick'
-    ? `${leave.days === 1 ? `${ordinal(leave.balance.sick + 1)} sick day this year` : `${leave.balance.sick} sick ${leave.balance.sick === 1 ? 'day' : 'days'} so far this year`} · ${leave.hasNote ? 'sick note attached' : 'no sick note'}`
+    ? `${leave.days === 1 ? `${ordinal(leave.balance.sick + 1)} sick day this year` : `${leave.balance.sick} sick ${leave.balance.sick === 1 ? 'day' : 'days'} so far this year`} · ${sickPayLine(leave.balance.sick, leave.days)} · ${leave.hasNote ? 'sick note attached' : 'no sick note'}`
     : leave && leaveType === 'Annual'
       ? `${leave.balance.remaining} annual ${leave.balance.remaining === 1 ? 'day' : 'days'} left before this`
       : null;

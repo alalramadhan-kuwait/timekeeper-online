@@ -11,6 +11,7 @@ import { supabase } from '../lib/supabase';
 import { LEAVE_TYPES, workingDaysBetween } from '../shared/kuwaitTime';
 import { useAuth } from '../context/AuthContext';
 import { locationType, LOCATION_TYPE_STYLE } from '../lib/locationType';
+import { sickStanding } from '../shared/labourLaw';
 
 interface Employee { id: string; full_name: string; annual_leave_entitlement: number; status: string; location: string | null; job_title: string | null }
 interface LeaveRow { id: string; employee_id: string; leave_type?: string; leave_start: string; leave_end: string; days: number; approval_status: string; manager_status?: string; notes: string | null; document_url?: string | null }
@@ -403,7 +404,7 @@ export default function LeavePage() {
                   <td className="px-3 sm:px-4 py-2.5 text-right hidden sm:table-cell">{b.entitlement}</td>
                   <td className="px-3 sm:px-4 py-2.5 text-right hidden sm:table-cell">{b.taken + b.booked}{b.booked > 0 && <span className="text-xs text-slate-400"> ({b.booked} booked)</span>}</td>
                   <td className={`px-3 sm:px-4 py-2.5 text-right font-semibold ${b.overdrawn > 0 ? 'text-red-600' : b.remaining <= 5 ? 'text-amber-600' : 'text-emerald-700'}`}>{b.overdrawn > 0 ? `−${b.overdrawn}` : b.remaining}</td>
-                  <td className="px-3 sm:px-4 py-2.5 text-right text-slate-700">{b.sick || '—'}</td>
+                  <td className="px-3 sm:px-4 py-2.5 text-right text-slate-700">{b.sick || '—'}{b.sick > 15 && <span className="block text-[11px] text-amber-700">next: {sickStanding(b.sick).next.label}</span>}</td>
                   <td className="px-3 sm:px-4 py-2.5 text-right text-slate-500 hidden sm:table-cell">{b.wfh || '—'}</td>
                 </tr>
               ))}
@@ -425,6 +426,18 @@ export default function LeavePage() {
               <div className="rounded-lg bg-blue-50 py-2"><div className="text-xl font-semibold text-blue-800">{b.overdrawn > 0 ? `−${b.overdrawn}` : b.remaining}</div><div className="text-xs text-slate-500">annual left of {b.entitlement}</div></div>
               <div className="rounded-lg bg-rose-50 py-2"><div className="text-xl font-semibold text-rose-700">{b.sick}</div><div className="text-xs text-slate-500">sick {b.sick === 1 ? 'day' : 'days'}</div></div>
               <div className="rounded-lg bg-violet-50 py-2"><div className="text-xl font-semibold text-violet-700">{b.wfh}</div><div className="text-xs text-slate-500">WFH {b.wfh === 1 ? 'day' : 'days'}</div></div>
+            </div>
+            {/* Kuwait Labour Law Art. 69: sick days a year by pay. */}
+            <div className="mb-4">
+              <div className="text-xs font-medium text-slate-500 mb-1">Sick leave by pay (Art. 69, with a medical certificate)</div>
+              <div className="grid grid-cols-5 gap-1 text-center text-[11px]">
+                {sickStanding(b.sick).tiers.map((t) => (
+                  <div key={t.label} className={`rounded-md py-1.5 ${t.used > 0 ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-500'}`}>
+                    <div className="font-semibold">{t.used}/{t.days}</div>
+                    <div>{t.label}</div>
+                  </div>
+                ))}
+              </div>
             </div>
             {rows.length === 0 && <p className="text-sm text-slate-400">No leave this year.</p>}
             <ul className="divide-y divide-slate-100">
