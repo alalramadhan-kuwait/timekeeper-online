@@ -713,7 +713,7 @@ function ManagerDashboard() {
                     <td className="px-4 py-2 font-medium text-slate-700 whitespace-nowrap">{empOf(r)?.full_name ?? r.employee_name}</td>
                     <td className="px-4 py-2 tabular-nums whitespace-nowrap">{fmtTime(r.clock_in)}</td>
                     <td className="px-4 py-2 tabular-nums whitespace-nowrap">
-                      {r.clock_out ? <>{fmtTime(r.clock_out)}{isEarlyLeave(r.clock_out, shiftEndFor(r, kuwaitDate(r.clock_in))) && <span className="text-amber-500 text-xs ml-1">early</span>}</> : '—'}
+                      {r.clock_out ? <>{fmtTime(r.clock_out)}{isEarlyLeave(r.clock_out, shiftEndFor(r, kuwaitDate(r.clock_in))) && <span className="text-amber-500 text-xs ml-1">{r.correction_reason?.startsWith('[early leave approved]') ? 'early · approved' : 'early'}</span>}</> : '—'}
                     </td>
                     <td className="px-4 py-2 text-right tabular-nums hidden sm:table-cell">{formatHours(hoursOf(r.clock_in, r.clock_out))}</td>
                     <td className="px-4 py-2">

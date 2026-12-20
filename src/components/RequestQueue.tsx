@@ -22,6 +22,7 @@ import {
 } from '../shared/requests';
 import { applyCorrection, isApplicable, type CorrectionRequest } from '../shared/attendanceCorrection';
 import { leaveBalance, leaveTypeOf, type LeaveBalance } from '../shared/portalRules';
+import { awayLabel, type TimeAway } from '../lib/timeAway';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'action', label: 'Needs you' },
@@ -327,7 +328,33 @@ const KIND_CHIP: Record<string, string> = {
   'Attendance correction': 'bg-blue-100 text-blue-800',
   'Schedule change': 'bg-violet-100 text-violet-800',
   'HR update': 'bg-slate-200 text-slate-700',
+  'Early leave': 'bg-amber-100 text-amber-800',
+  'Finish from home': 'bg-violet-100 text-violet-800',
 };
+
+/* How much early leave this person has already had this month, so the owner
+   approving one more sees the pattern, not just today's ask. */
+function AwayThisMonth({ employeeId, day }: { employeeId: string; day: string }) {
+  const [m, setM] = useState<TimeAway | null>(null);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const { data } = await supabase.rpc('time_away_month', { p_employee: employeeId, p_day: day });
+      if (live) setM((data as TimeAway | null) ?? null);
+    })();
+    return () => { live = false; };
+  }, [employeeId, day]);
+  if (!m) return null;
+  return (
+    <p className="text-sm text-slate-600">
+      {m.early_count === 0 && m.home_count === 0
+        ? 'First this month.'
+        : <>This month already: {m.early_count} early {m.early_count === 1 ? 'leave' : 'leaves'}
+            {m.early_minutes > 0 && ` (${awayLabel(m.early_minutes)} away)`}
+            {m.home_count > 0 && ` · ${m.home_count} finished from home`}</>}
+    </p>
+  );
+}
 const LEAVE_CHIP: Record<string, string> = {
   Sick: 'bg-rose-100 text-rose-800',
   Annual: 'bg-sky-100 text-sky-800',
@@ -417,6 +444,10 @@ function RequestCard({ r, mine, busy, focused, leave, remark, onRemark, onDecide
 
       {r.current_shifts > 1 && (
         <p className="text-xs text-slate-500">{r.current_shifts} shifts that day: first in and last out shown.</p>
+      )}
+
+      {(r.kind === 'Early leave' || r.kind === 'Finish from home') && !settled && r.employee_id && r.attendance_date && (
+        <AwayThisMonth employeeId={r.employee_id} day={r.attendance_date} />
       )}
 
       {leaveLine && <p className={`text-sm ${leaveType === 'Sick' && !leave?.hasNote ? 'text-rose-800' : 'text-slate-600'}`}>{leaveLine}</p>}
