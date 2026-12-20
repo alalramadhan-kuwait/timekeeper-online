@@ -1,5 +1,15 @@
 [
   {
+    "version": "4.4.0",
+    "date": "2026-12-20",
+    "title": "Leave early or finish from home",
+    "changes": [
+      "My Portal → Leave early / finish from home: ask the owner in the app instead of on WhatsApp.",
+      "Once it is approved, your day closes at the approved time by itself, so there is no clock-out to forget.",
+      "The Inbox shows the time asked for and how much early leave the person has had this month."
+    ]
+  },
+  {
     "version": "4.3.0",
     "date": "2026-12-19",
     "title": "Invite by email",

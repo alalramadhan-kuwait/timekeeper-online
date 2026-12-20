@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import MyRequests from '../components/MyRequests';
 import AskForSchedule from '../components/AskForSchedule';
+import LeaveEarly from '../components/LeaveEarly';
 import {
   UserRound, CalendarDays, Clock, LogIn, LogOut, MapPin, AlertCircle, CheckCircle, Home,
   Plus, Send, X, Inbox, Pencil,
@@ -11,7 +12,7 @@ import { locationBlockedMessage, locationAlreadyDenied, CORRECTION_FALLBACK } fr
 import { useAuth } from '../context/AuthContext';
 import { Spinner, Badge, leaveTypeColors as TYPE_BADGE } from '../components/ui';
 import { isEarlyLeave, LATE_STYLE } from '../lib/lateness';
-import { dayPunctuality, type DayPunctuality, type LateClass } from '../shared/punctuality';
+import { dayPunctuality, shiftTimesOn, type DayPunctuality, type LateClass } from '../shared/punctuality';
 import { scheduleFromRow, type Schedule, type ScheduleRow } from '../shared/schedule';
 import { Bell } from 'lucide-react';
 import { pushSupported, pushEnabled, enablePush, isIosNotInstalled } from '../lib/push';
@@ -393,6 +394,9 @@ export default function MyPortalPage() {
      somebody who finishes at 15:30 that they left early at 15:30 every day is
      how a warning stops being read. */
   const myShiftEnd = emp?.shift_end?.slice(0, 5) ?? workEnd;
+  /* The end of today's shift from the schedule in force, which is what an early
+     leave is measured against; the legacy field and the company default after. */
+  const todayShiftEnd = shiftTimesOn(schedules, todayKuwait(), { defaultEnd: workEnd }).end ?? myShiftEnd;
 
   const lvDays = useMemo(() => (lvStart && lvEnd && lvEnd >= lvStart ? workingDaysBetween(lvStart, lvEnd) : 0), [lvStart, lvEnd]);
 
@@ -745,7 +749,7 @@ export default function MyPortalPage() {
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
           {graceEnd && <span className="text-slate-400">Expected by {graceEnd}</span>}
           {!clockedIn && lastRec?.clock_out && isEarlyLeave(lastRec.clock_out, myShiftEnd) && (
-            <span className="text-amber-600">Clocked out before {myShiftEnd} — counts as early leave unless approved.</span>
+            <span className="text-amber-600">Clocked out before {myShiftEnd}. Next time, ask first with “Leave early” so it is approved.</span>
           )}
           {firstRec?.correction_reason && <span className="text-blue-600">Corrected by manager: {firstRec.correction_reason}</span>}
         </div>
@@ -760,9 +764,16 @@ export default function MyPortalPage() {
         {/* A forgotten clock-in is noticed at any point in the day, so this is
             not gated on having finished. */}
         {!onPaidLeaveToday && (
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap items-start gap-x-4 gap-y-2">
+            {/* Leaving early or finishing from home is asked here, not on WhatsApp,
+                so it is approved and recorded and the day closes by itself. */}
+            {portalReady && (
+              <LeaveEarly employeeId={emp?.id ?? null} userId={user?.id ?? null}
+                shiftEnd={todayShiftEnd} canWorkFromHome={canWorkFromHome}
+                onSent={(m) => { setMsg(m); load(); }} />
+            )}
             <button onClick={() => { setShowReqForm(showReqForm === 'Attendance correction' ? null : 'Attendance correction'); setShowLeaveForm(false); }}
-              className={`inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800 rounded ${btnFocus} focus-visible:ring-slate-300`}>
+              className={`inline-flex items-center gap-1 py-2 text-sm text-slate-500 hover:text-slate-800 rounded ${btnFocus} focus-visible:ring-slate-300`}>
               <Pencil size={13} aria-hidden /> Request a correction →
             </button>
           </div>
