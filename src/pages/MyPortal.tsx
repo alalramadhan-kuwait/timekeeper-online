@@ -20,7 +20,7 @@ import { pushSupported, pushEnabled, enablePush, isIosNotInstalled } from '../li
 import { dayHours, totalHours, type DayHours } from '../shared/workedHours';
 import {
   fencesNear, clockIn as portalClockIn, clockOut as portalClockOut,
-  applyForLeave, reviseLeave, cancelLeave as portalCancelLeave, leaveDocumentUrl,
+  applyForLeave, reviseLeave, requestLeaveChange, cancelLeave as portalCancelLeave, leaveDocumentUrl,
   planCorrection, requestCorrection, submitRequest as portalSubmitRequest, leaveBalance,
 } from '../shared/portal';
 import { useLive } from '../shared/live';
@@ -490,11 +490,15 @@ export default function MyPortalPage() {
   async function saveEditedLeave(rawId: string, wasApproved: boolean) {
     if (!edStart || !edEnd || edEnd < edStart) { setMsg('Pick a valid start and end date'); return; }
     setBusy(true); setMsg(null);
-    // editing dates always lands the request back in Pending — HR (re-)approves the final dates
-    const problem = await reviseLeave(rawId, edStart, edEnd, edDays);
+    // A pending leave is still being decided, so its dates just change. An
+    // approved one keeps its dates until an owner agrees to the new ones.
+    let problem: string | null, applied = false;
+    if (wasApproved) ({ error: problem, applied } = await requestLeaveChange(rawId, edStart, edEnd));
+    else problem = await reviseLeave(rawId, edStart, edEnd, edDays);
     setBusy(false);
     if (problem) { setMsg(problem); return; }
-    setMsg(wasApproved ? 'Dates changed — sent back to HR for re-approval' : 'Leave dates updated');
+    setMsg(!wasApproved || applied ? 'Leave dates updated'
+      : 'Sent to the owners. Your approved dates stay until they agree.');
     setEditLeaveId(null);
     load();
   }
@@ -1094,7 +1098,7 @@ export default function MyPortalPage() {
                                 className={`inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 rounded ${btnFocus} focus-visible:ring-slate-300`}><Pencil size={12} aria-hidden /> Change dates</button>
                               <button onClick={() => cancelLeave(r.rawId)} disabled={busy}
                                 className={`inline-flex items-center gap-1 text-rose-600 hover:text-rose-700 rounded disabled:opacity-50 ${btnFocus} focus-visible:ring-rose-300`}><X size={12} aria-hidden /> Cancel request</button>
-                              {r.status === 'Approved' && <span className="text-slate-400">Changing dates sends it back to HR.</span>}
+                              {r.status === 'Approved' && <span className="text-slate-400">New dates go to the owners; the approved ones stay until they agree.</span>}
                             </div>
                           )}
                           {editable && editing && (
@@ -1110,7 +1114,7 @@ export default function MyPortalPage() {
                               <div className="flex items-center gap-2">
                                 <button onClick={() => saveEditedLeave(r.rawId, r.status === 'Approved')} disabled={busy}
                                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium disabled:opacity-60 ${btnFocus} focus-visible:ring-slate-400`}>
-                                  <Send size={12} aria-hidden /> {busy ? 'Saving…' : 'Save new dates'}
+                                  <Send size={12} aria-hidden /> {busy ? 'Saving…' : r.status === 'Approved' ? 'Ask for these dates' : 'Save new dates'}
                                 </button>
                                 <button onClick={() => setEditLeaveId(null)} className={`px-2 py-1 text-slate-500 hover:text-slate-700 rounded ${btnFocus} focus-visible:ring-slate-300`}>Cancel</button>
                               </div>

@@ -1,5 +1,16 @@
 [
   {
+    "version": "4.6.0",
+    "date": "2026-12-28",
+    "title": "Changing approved leave",
+    "changes": [
+      "Changing the dates of a leave that is already approved now sends a request to the owners. Your approved dates stay until they agree.",
+      "This applies to everyone, managers' own leave included.",
+      "On the Leave page, managers and HR use Change dates on an approved leave to ask the owners; the leave can no longer be edited directly.",
+      "Owners see the dates in force beside the dates asked for in the Inbox, and approving moves the leave."
+    ]
+  },
+  {
     "version": "4.5.0",
     "date": "2026-12-20",
     "title": "Hours and leave by Kuwait labour law",

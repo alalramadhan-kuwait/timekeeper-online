@@ -8,6 +8,7 @@ import { CrudModule, CrudConfig } from '../components/CrudModule';
 import { Badge, Modal, leaveTypeColors as TYPE_BADGE } from '../components/ui';
 import { leaveBalance, leaveTypeOf } from '../shared/portalRules';
 import { supabase } from '../lib/supabase';
+import { requestLeaveChange } from '../shared/portal';
 import { LEAVE_TYPES, workingDaysBetween } from '../shared/kuwaitTime';
 import { useAuth } from '../context/AuthContext';
 import { locationType, LOCATION_TYPE_STYLE } from '../lib/locationType';
@@ -56,6 +57,11 @@ export default function LeavePage() {
   const [ltypeFilter, setLtypeFilter] = useState('All');
   const [month, setMonth] = useState(format(new Date(), 'yyyy-MM'));
   const [personId, setPersonId] = useState<string | null>(null);
+  /* New dates for an approved leave, asked of the owners (managers and HR). */
+  const [changing, setChanging] = useState<{ id: string; who: string; start: string; end: string } | null>(null);
+  const [chNote, setChNote] = useState('');
+  const [chBusy, setChBusy] = useState(false);
+  const [chMsg, setChMsg] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.from('employees').select('id, full_name, annual_leave_entitlement, status, location, job_title')
@@ -170,7 +176,17 @@ export default function LeavePage() {
     stampCreatedBy: false,
     /* Taking back a leave that will not happen. Only an owner may, the same as
        the final approval; the database refuses anyone else. */
-    rowActions: (r, reload) => (role === 'admin' && ['Pending', 'Approved'].includes(r.approval_status) && r.leave_end >= today ? (
+    rowActions: (r, reload) => (role !== 'admin' && r.approval_status === 'Approved' && r.leave_end >= today ? (
+      /* An approved leave moves only when an owner agrees; the database refuses
+         an edit, so this sends the new dates to them instead. */
+      <button type="button" title="Ask the owners for new dates"
+        onClick={(e) => {
+          e.stopPropagation();
+          setChanging({ id: r.id, who: empNames[r.employee_id] ?? 'this employee', start: r.leave_start, end: r.leave_end });
+          setChNote(''); setChMsg(null);
+        }}
+        className="px-2 py-1 rounded-md border border-slate-200 text-xs text-slate-600 hover:bg-slate-50">Change dates</button>
+    ) : role === 'admin' && ['Pending', 'Approved'].includes(r.approval_status) && r.leave_end >= today ? (
       <button type="button" title="Cancel this leave"
         onClick={async (e) => {
           e.stopPropagation();
@@ -412,6 +428,43 @@ export default function LeavePage() {
           </table>
         </div>
       </div>
+
+      {changing && (
+        <Modal title={`New dates for ${changing.who}`} onClose={() => setChanging(null)}>
+          <p className="text-sm text-slate-600 mb-3">
+            This leave is approved. The new dates go to the owners, and the approved dates stay until they agree.
+          </p>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-xs"><span className="block text-slate-500 mb-1">Start</span>
+              <input id="lv-change-start" type="date" value={changing.start} onChange={(e) => setChanging({ ...changing, start: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-2 py-2 text-sm" /></label>
+            <label className="text-xs"><span className="block text-slate-500 mb-1">End</span>
+              <input id="lv-change-end" type="date" value={changing.end} onChange={(e) => setChanging({ ...changing, end: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 px-2 py-2 text-sm" /></label>
+            <div className="text-xs"><span className="block text-slate-500 mb-1">Working days</span>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-2 text-sm font-semibold">
+                {changing.start && changing.end >= changing.start ? workingDaysBetween(changing.start, changing.end) : '—'}</div></div>
+          </div>
+          <label className="block text-xs mt-3"><span className="block text-slate-500 mb-1">Why (optional)</span>
+            <input id="lv-change-note" value={chNote} onChange={(e) => setChNote(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-2 py-2 text-sm" /></label>
+          {chMsg && <p className="mt-3 text-sm text-rose-700">{chMsg}</p>}
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" onClick={() => setChanging(null)} className="px-3 py-2 text-sm text-slate-600">Cancel</button>
+            <button type="button" disabled={chBusy}
+              onClick={async () => {
+                setChBusy(true); setChMsg(null);
+                const { error } = await requestLeaveChange(changing.id, changing.start, changing.end, chNote);
+                setChBusy(false);
+                if (error) { setChMsg(error); return; }
+                setChanging(null);
+                window.alert('Sent to the owners. The approved dates stay until they agree.');
+              }}
+              className="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-sm font-medium disabled:opacity-60">
+              {chBusy ? 'Sending…' : 'Send to the owners'}</button>
+          </div>
+        </Modal>
+      )}
 
       {personId && (() => {
         const b = balances.find((x) => x.id === personId);
