@@ -329,6 +329,7 @@ const KIND_CHIP: Record<string, string> = {
   'Attendance correction': 'bg-blue-100 text-blue-800',
   'Schedule change': 'bg-violet-100 text-violet-800',
   'Leave change': 'bg-emerald-100 text-emerald-800',
+  'Leave cancellation': 'bg-rose-100 text-rose-800',
   'HR update': 'bg-slate-200 text-slate-700',
   'Early leave': 'bg-amber-100 text-amber-800',
   'Finish from home': 'bg-violet-100 text-violet-800',
