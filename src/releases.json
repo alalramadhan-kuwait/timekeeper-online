@@ -1,5 +1,16 @@
 [
   {
+    "version": "4.11.0",
+    "date": "2026-12-29",
+    "title": "Brands sorted by what you need to do",
+    "changes": [
+      "Stock → Brands now opens sorted by Action needed, in four groups: Order now, Slow (stop buying), Overlooked and Good. Tap a group to see only those brands.",
+      "Each brand starts with a plain line saying what to do, like \"Order 8 models that are running out\" or \"Stop buying: 26 of 28 pieces had no sale in 90 days\". A brand that needs two things shows both.",
+      "Pieces that arrived in the last 60 days count as new and are never called slow; pieces already on order are counted; brands that are mostly consignment say to return pieces to the supplier.",
+      "Clearer figures: \"13 weeks of stock\", \"118 sold in 30 days\", \"on order\", and a \"What do these mean?\" at the bottom. The other sorts are still there."
+    ]
+  },
+  {
     "version": "4.10.0",
     "date": "2026-12-29",
     "title": "The buying budget is now per quarter",
