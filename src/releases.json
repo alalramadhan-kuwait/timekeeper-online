@@ -1,5 +1,15 @@
 [
   {
+    "version": "4.10.0",
+    "date": "2026-12-29",
+    "title": "The buying budget is now per quarter",
+    "changes": [
+      "The Reorder buying budget is now one limit per quarter instead of per month, so a big order fits without breaking the month. Switch between this quarter and next quarter.",
+      "Owners can set each quarter's limit; a limit not yet confirmed shows as provisional.",
+      "Owners get a warning when half of the quarter's limit is used before the middle of the quarter."
+    ]
+  },
+  {
     "version": "4.9.1",
     "date": "2026-12-29",
     "title": "DVO is outside the buying budget",
