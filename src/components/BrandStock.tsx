@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ChevronLeft, Watch, Pencil } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { AsOf, BoardCard, Failed, HEX, Pill, Skeleton, type BoardTone } from './TodayBoard';
-import { atStake, brandActions, coverText, coverTone, dayMonth, GROUPS, hhmm, modelName, n, pcs, short, signed, trend, weeksLeft, type ActionLine, type BrandGroup } from '../lib/brandStock';
+import { coverText, coverTone, dayMonth, hhmm, modelName, n, pcs, short, signed, trend } from '../lib/brandStock';
 
 /* ------------------------------------------------------------------- types */
 
@@ -30,10 +30,6 @@ export interface BrandCard {
   dead_pcs: number; dead_kd: number;
   oversold_pcs: number; oversold_models: number; oversold_on_order: number;
   on_order_pcs: number;
-  sold90?: number; run_need?: number; run_on_order?: number;
-  dead_old_pcs?: number; dead_old_kd?: number; new_pcs?: number; consign_pcs?: number;
-  cover_all?: number | null; cover_old?: number | null;
-  is_order?: boolean; is_slow?: boolean; is_overlooked?: boolean; grp?: BrandGroup;
 }
 
 export interface ReorderRow {
@@ -170,10 +166,9 @@ function Logo({ url, brand, height = 48, maxWidth = 180 }: { url: string | null;
 
 /* ------------------------------------------------------------------ cards */
 
-type SortKey = 'action' | 'sales' | 'stock' | 'cover' | 'running' | 'dead' | 'oversold' | 'name';
+type SortKey = 'sales' | 'stock' | 'cover' | 'running' | 'dead' | 'oversold' | 'name';
 type SortDir = 'desc' | 'asc';
 const SORTS: { key: SortKey; label: string }[] = [
-  { key: 'action', label: 'Action needed' },
   { key: 'sales', label: 'Sales 30d' },
   { key: 'stock', label: 'Stock' },
   { key: 'cover', label: 'Cover' },
@@ -182,7 +177,7 @@ const SORTS: { key: SortKey; label: string }[] = [
   { key: 'oversold', label: 'Oversold' },
   { key: 'name', label: 'Name' },
 ];
-const SORT_STORE = 'tk:brands-sort-v2';
+const SORT_STORE = 'tk:brands-sort';
 
 /** The figure a brand is sorted by; a brand with no cover (no sales) has endless cover. */
 function sortValue(c: BrandCard, k: SortKey): number {
@@ -202,103 +197,68 @@ function readSort(): { key: SortKey; dir: SortDir } {
     const v = JSON.parse(localStorage.getItem(SORT_STORE) ?? 'null') as { key?: string; dir?: string } | null;
     if (v && SORTS.some((s) => s.key === v.key) && (v.dir === 'asc' || v.dir === 'desc')) return { key: v.key as SortKey, dir: v.dir };
   } catch { /* private window or bad value: use the default */ }
-  return { key: 'action', dir: 'desc' };
+  return { key: 'sales', dir: 'desc' };
 }
 
 const TEXT_TONE: Record<BoardTone, string> = {
   green: 'text-[#0e8a4f]', red: 'text-[#d92d20]', amber: 'text-[#b26b00]', blue: 'text-[#1d4fb0]', teal: 'text-[#0b6b63]', grey: 'text-slate-500',
 };
 
-const GROUP_STYLE: Record<BrandGroup, { dot: string; chip: string; on: string }> = {
-  order: { dot: 'bg-[#d92d20]', chip: 'text-[#b42318]', on: 'bg-[#fde8e6] border-[#f3b4ad] text-[#b42318]' },
-  slow: { dot: 'bg-[#d08700]', chip: 'text-[#8a5300]', on: 'bg-[#fff1d1] border-[#f0cf86] text-[#7a4b00]' },
-  overlooked: { dot: 'bg-[#6941c6]', chip: 'text-[#5b34b0]', on: 'bg-[#efe9fd] border-[#c9b8f3] text-[#4a2a96]' },
-  good: { dot: 'bg-[#12a150]', chip: 'text-[#0b6b3a]', on: 'bg-[#dff5e8] border-[#9fdcb8] text-[#0b5e36]' },
-};
-const LINE_TONE: Record<ActionLine['tone'], string> = {
-  red: 'text-[#b42318]', amber: 'text-[#8a5300]', violet: 'text-[#5b34b0]', green: 'text-[#0b6b3a]', grey: 'text-slate-500',
-};
-const groupOf = (c: BrandCard): BrandGroup => c.grp ?? 'good';
-
-/** One brand as a row: what to do first, then the plain facts behind it. */
-function BrandRow({ c, onOpen, showGroup }: { c: BrandCard; onOpen: (brand: string) => void; showGroup: boolean }) {
+/** One brand as a compact row: logo, stock and sales on two lines, cover and running out as pills. */
+function BrandRow({ c, onOpen }: { c: BrandCard; onOpen: (brand: string) => void }) {
+  const cover = coverTone(c.cover_weeks == null ? null : n(c.cover_weeks));
   const t = trend(n(c.kd30), n(c.kd_prev30));
-  const [first, ...more] = brandActions(c);
-  const g = groupOf(c);
-  const cover = c.cover_weeks == null ? null : n(c.cover_weeks);
+  const run = n(c.running_out);
+  const runTone: BoardTone = run === 0 ? 'grey' : cover.tone === 'amber' ? 'amber' : 'red';
+  const over = n(c.oversold_pcs);
+  const dead = n(c.dead_pcs);
   return (
     <li className="border-b border-slate-100 last:border-0">
-      <button type="button" onClick={() => onOpen(c.brand)} aria-label={`${c.brand}: ${first.text}. Open`}
-        className="grid min-h-[64px] w-full grid-cols-[76px_minmax(0,1fr)] items-center gap-3 py-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900">
+      <button type="button" onClick={() => onOpen(c.brand)} aria-label={`${c.brand}: open`}
+        className="grid min-h-[64px] w-full grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-3 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900">
         <span className="flex h-10 w-[76px] items-center justify-center overflow-hidden [&>span]:!whitespace-normal [&>span]:!px-0 [&>span]:text-center [&>span]:!text-[12px] [&>span]:leading-tight">
           <Logo url={c.logo_url} brand={c.brand} height={34} maxWidth={76} />
         </span>
-        <span className="flex min-w-0 flex-col gap-[3px] leading-tight">
-          <span className={`flex items-start gap-1.5 text-[14px] font-bold ${LINE_TONE[first.tone]}`}>
-            {showGroup && <span aria-hidden className={`mt-[5px] h-2 w-2 shrink-0 rounded-full ${GROUP_STYLE[g].dot}`} />}
-            <span>{first.text}</span>
+        <span className="flex min-w-0 flex-col gap-[2px] text-[13px] leading-tight text-slate-600 tabular-nums">
+          <span className="truncate">Stock <b className="text-[15px] text-slate-900">{pcs(n(c.stock_pcs))}</b> · {short(n(c.stock_kd))} KD</span>
+          <span>
+            Sold <b className="text-[15px] text-slate-900">{pcs(n(c.sold30))}</b> · <span className="whitespace-nowrap">{short(n(c.kd30))} KD</span>
+            {t && <b className={`ml-1 whitespace-nowrap ${TEXT_TONE[t.tone]}`}>{t.text}</b>}
           </span>
-          {more.map((l) => <span key={l.text} className={`text-[12.5px] font-semibold ${LINE_TONE[l.tone]}`}>{l.text}</span>)}
-          <span className="text-[12.5px] text-slate-600 tabular-nums">
-            <b className="text-slate-900">{pcs(n(c.stock_pcs))}</b> in stock
-            {cover != null && n(c.stock_pcs) > 0 && <> · {weeksLeft(cover)} of stock</>}
-            {n(c.on_order_pcs) > 0 && <> · <b className="text-slate-900">{pcs(n(c.on_order_pcs))}</b> on order</>}
-          </span>
-          <span className="text-[12.5px] text-slate-600 tabular-nums">
-            <b className="text-slate-900">{pcs(n(c.sold30))}</b> sold in 30 days · {short(n(c.kd30))} KD
-            {t && <b className={`ml-1 ${TEXT_TONE[t.tone]}`}>{t.text}</b>}
-          </span>
+          {(dead > 0 || over > 0) && (
+            <span className="truncate text-[12px] font-semibold">
+              {dead > 0 && <span className="text-[#8a5300]">Not selling {pcs(dead)}{over > 0 ? '' : ` · ${short(n(c.dead_kd))} KD`}</span>}
+              {dead > 0 && over > 0 && <span className="text-slate-300"> · </span>}
+              {over > 0 && <span className="text-[#b42318]">Oversold {pcs(over)}</span>}
+            </span>
+          )}
+        </span>
+        <span className="flex flex-col items-end gap-1">
+          <Pill tone={cover.tone} className="!px-2 !text-[12px]">{coverText(c.cover_weeks == null ? null : n(c.cover_weeks))}</Pill>
+          {run > 0 && <Pill tone={runTone} className="!px-2 !text-[12px]">{run} out</Pill>}
         </span>
       </button>
     </li>
   );
 }
 
-function Meanings() {
-  return (
-    <details className="rounded-2xl border border-slate-200/80 bg-white px-4 py-2 text-[13px] text-slate-600 shadow-sm">
-      <summary className="min-h-[36px] cursor-pointer py-1.5 font-semibold text-slate-800">What do these mean?</summary>
-      <ul className="flex flex-col gap-1.5 pb-2 pl-1">
-        <li><b className="text-[#b42318]">Order now</b>: a model that sold 3 or more in 30 days has 2 or fewer left and nothing on order, or the brand's stock (with what is on order) lasts under 8 weeks.</li>
-        <li><b className="text-[#8a5300]">Slow, stop buying</b>: 40% or more of the stock's value had no sale in 90 days, or the stock lasts over 26 weeks at the current pace, or nothing sold in 30 days.</li>
-        <li><b className="text-[#5b34b0]">Overlooked</b>: there is stock and not one sale in 90 days.</li>
-        <li><b className="text-[#0b6b3a]">Good</b>: none of the above.</li>
-        <li><b>New</b>: pieces that arrived in the last 60 days are never called slow or overlooked.</li>
-        <li><b>Consignment</b>: when most of a brand is consignment, the advice is to return pieces to the supplier.</li>
-        <li><b>Sold in 30 days</b>: pieces and their KD in the last 30 days; ▲/▼ compares the KD with the 30 days before ("▲ from 115 KD" when it was very small).</li>
-        <li><b>Weeks of stock</b>: how long today's stock lasts at the last 30 days' pace.</li>
-        <li><b>On order</b>: pieces on open purchase orders not yet received; they count before anything is called running out.</li>
-        <li><b>Check the count</b>: more pieces were sold than the system had in stock; count them on the shelf.</li>
-      </ul>
-    </details>
-  );
-}
-
 export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
   const { value, at, error, loading, retry } = useBrandStock<Board>(null);
   const [sort, setSortState] = useState(readSort);
-  const [only, setOnly] = useState<BrandGroup | null>(null);
   const setSort = (next: { key: SortKey; dir: SortDir }) => {
     setSortState(next);
     try { localStorage.setItem(SORT_STORE, JSON.stringify(next)); } catch { /* not kept: fine */ }
   };
-  const all = useMemo(() => value?.cards ?? [], [value]);
-  const counts = useMemo(() => {
-    const m: Record<BrandGroup, number> = { order: 0, slow: 0, overlooked: 0, good: 0 };
-    for (const c of all) m[groupOf(c)] += 1;
-    return m;
-  }, [all]);
   const cards = useMemo(() => {
-    const list = all.filter((c) => !only || groupOf(c) === only);
+    const list = [...(value?.cards ?? [])];
     const sign = sort.dir === 'asc' ? 1 : -1;
-    if (sort.key === 'action') list.sort((a, b) => atStake(b) - atStake(a) || a.brand.localeCompare(b.brand));
-    else if (sort.key === 'name') list.sort((a, b) => sign * a.brand.localeCompare(b.brand));
+    if (sort.key === 'name') list.sort((a, b) => sign * a.brand.localeCompare(b.brand));
     else list.sort((a, b) => {
       const x = sortValue(a, sort.key), y = sortValue(b, sort.key);
       return (x === y ? 0 : x < y ? -sign : sign) || n(b.kd30) - n(a.kd30) || a.brand.localeCompare(b.brand);
     });
     return list;
-  }, [all, sort, only]);
+  }, [value, sort]);
 
   if (!value) {
     return (
@@ -307,27 +267,9 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
       </BoardCard>
     );
   }
-  const byAction = sort.key === 'action';
   const dirLabel = sort.key === 'name' ? (sort.dir === 'asc' ? 'A → Z' : 'Z → A') : (sort.dir === 'desc' ? 'High → low' : 'Low → high');
-  const list = (rows: BrandCard[], showGroup: boolean) => (
-    <ul className="grid grid-cols-1 rounded-[20px] border border-slate-200/80 bg-white px-3 shadow-sm lg:grid-cols-2 lg:gap-x-6">
-      {rows.map((c) => <BrandRow key={c.brand} c={c} onOpen={onOpen} showGroup={showGroup} />)}
-    </ul>
-  );
   return (
     <section aria-label="Brands" className="flex flex-col gap-2">
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="group" aria-label="Show brands that need">
-        {GROUPS.map((g) => {
-          const on = only === g.key;
-          return (
-            <button key={g.key} type="button" aria-pressed={on} onClick={() => setOnly(on ? null : g.key)}
-              className={`flex min-h-[48px] items-center justify-between gap-2 rounded-xl border px-3 text-left text-[13px] font-semibold ${on ? GROUP_STYLE[g.key].on : 'border-slate-200 bg-white text-slate-700'}`}>
-              <span className="flex items-center gap-1.5"><span aria-hidden className={`h-2.5 w-2.5 rounded-full ${GROUP_STYLE[g.key].dot}`} />{g.label}</span>
-              <b className="text-[17px] tabular-nums">{counts[g.key]}</b>
-            </button>
-          );
-        })}
-      </div>
       <div className="flex items-center gap-2">
         <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] font-semibold text-slate-500 sm:flex-none">
           Sort
@@ -336,13 +278,11 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
             {SORTS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
           </select>
         </label>
-        {!byAction && (
-          <button type="button" onClick={() => setSort({ ...sort, dir: sort.dir === 'desc' ? 'asc' : 'desc' })}
-            aria-label={`Order: ${dirLabel}. Tap to reverse`}
-            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-[14px] font-semibold text-slate-800 hover:bg-slate-50">
-            <span aria-hidden className="text-[16px] leading-none">{sort.dir === 'desc' ? '↓' : '↑'}</span>{dirLabel}
-          </button>
-        )}
+        <button type="button" onClick={() => setSort({ ...sort, dir: sort.dir === 'desc' ? 'asc' : 'desc' })}
+          aria-label={`Order: ${dirLabel}. Tap to reverse`}
+          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-[14px] font-semibold text-slate-800 hover:bg-slate-50">
+          <span aria-hidden className="text-[16px] leading-none">{sort.dir === 'desc' ? '↓' : '↑'}</span>{dirLabel}
+        </button>
       </div>
       {(value.shops_only || (error && at)) && (
         <div className="flex flex-wrap items-center gap-2">
@@ -351,23 +291,13 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
         </div>
       )}
       {cards.length === 0
-        ? <BoardCard id="brands-none" label="Brands"><p className="mt-2 text-[15px] text-slate-500">{only ? 'No brands here' : 'No stock or sales'}</p></BoardCard>
-        : byAction
-          ? GROUPS.filter((g) => cards.some((c) => groupOf(c) === g.key)).map((g) => {
-              const rows = cards.filter((c) => groupOf(c) === g.key);
-              return (
-                <div key={g.key} className="flex flex-col gap-1.5">
-                  <h3 className="flex items-baseline gap-2 px-1 pt-1 text-[15px] font-bold">
-                    <span className={GROUP_STYLE[g.key].chip}>{g.label}</span>
-                    <span className="tabular-nums text-slate-400">{rows.length}</span>
-                    <span className="text-[12.5px] font-normal text-slate-500">{g.hint}</span>
-                  </h3>
-                  {list(rows, false)}
-                </div>
-              );
-            })
-          : list(cards, true)}
-      <Meanings />
+        ? <BoardCard id="brands-none" label="Brands"><p className="mt-2 text-[15px] text-slate-500">No stock or sales</p></BoardCard>
+        : (
+          <ul className="grid grid-cols-1 rounded-[20px] border border-slate-200/80 bg-white px-3 shadow-sm lg:grid-cols-2 lg:gap-x-6">
+            {cards.map((c) => <BrandRow key={c.brand} c={c} onOpen={onOpen} />)}
+          </ul>
+        )}
+      <p className="px-1 text-[12px] text-slate-500">Sold = last 30 days. Pill = cover in weeks; "out" = models running out.</p>
     </section>
   );
 }

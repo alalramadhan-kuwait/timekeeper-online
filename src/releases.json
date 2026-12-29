@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.11.1",
+    "date": "2026-12-29",
+    "title": "Brands list back as it was",
+    "changes": [
+      "Stock → Brands is back to the list from 4.10.0: the same rows, numbers, coloured pills and Sort menu, opening on Sales 30d, high to low. The four groups and action lines are gone."
+    ]
+  },
+  {
     "version": "4.11.0",
     "date": "2026-12-29",
     "title": "Brands sorted by what you need to do",
