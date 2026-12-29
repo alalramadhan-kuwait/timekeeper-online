@@ -166,18 +166,26 @@ function Logo({ url, brand, height = 48, maxWidth = 180 }: { url: string | null;
 
 /* ------------------------------------------------------------------ cards */
 
-type SortKey = 'sales' | 'stock' | 'cover' | 'running' | 'dead' | 'oversold' | 'name';
+type SortKey = 'colour' | 'sales' | 'stock' | 'cover' | 'running' | 'dead' | 'oversold' | 'name';
 type SortDir = 'desc' | 'asc';
 const SORTS: { key: SortKey; label: string }[] = [
   { key: 'sales', label: 'Sales 30d' },
+  { key: 'colour', label: 'Colour' },
   { key: 'stock', label: 'Stock' },
-  { key: 'cover', label: 'Cover' },
+  { key: 'cover', label: 'Weeks left' },
   { key: 'running', label: 'Running out' },
   { key: 'dead', label: 'Not selling' },
   { key: 'oversold', label: 'Oversold' },
   { key: 'name', label: 'Name' },
 ];
 const SORT_STORE = 'tk:brands-sort';
+
+/** Colour sort: red (order now), amber (too much), green (healthy); grey (no sales) always last. */
+const COLOUR_RANK: Partial<Record<BoardTone, number>> = { red: 0, amber: 1, green: 2 };
+const colourRank = (c: BrandCard, dir: SortDir) => {
+  const r = COLOUR_RANK[coverTone(c.cover_weeks == null ? null : n(c.cover_weeks)).tone];
+  return r == null ? 9 : dir === 'asc' ? r : 2 - r;
+};
 
 /** The figure a brand is sorted by; a brand with no cover (no sales) has endless cover. */
 function sortValue(c: BrandCard, k: SortKey): number {
@@ -253,6 +261,7 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
     const list = [...(value?.cards ?? [])];
     const sign = sort.dir === 'asc' ? 1 : -1;
     if (sort.key === 'name') list.sort((a, b) => sign * a.brand.localeCompare(b.brand));
+    else if (sort.key === 'colour') list.sort((a, b) => colourRank(a, sort.dir) - colourRank(b, sort.dir) || n(b.kd30) - n(a.kd30) || a.brand.localeCompare(b.brand));
     else list.sort((a, b) => {
       const x = sortValue(a, sort.key), y = sortValue(b, sort.key);
       return (x === y ? 0 : x < y ? -sign : sign) || n(b.kd30) - n(a.kd30) || a.brand.localeCompare(b.brand);
@@ -267,13 +276,15 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
       </BoardCard>
     );
   }
-  const dirLabel = sort.key === 'name' ? (sort.dir === 'asc' ? 'A → Z' : 'Z → A') : (sort.dir === 'desc' ? 'High → low' : 'Low → high');
+  const dirLabel = sort.key === 'name' ? (sort.dir === 'asc' ? 'A → Z' : 'Z → A')
+    : sort.key === 'colour' ? (sort.dir === 'asc' ? 'Red first' : 'Green first')
+    : (sort.dir === 'desc' ? 'High → low' : 'Low → high');
   return (
     <section aria-label="Brands" className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] font-semibold text-slate-500 sm:flex-none">
           Sort
-          <select id="brands-sort" value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: e.target.value === 'name' ? 'asc' : sort.dir })}
+          <select id="brands-sort" value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: e.target.value === 'name' || e.target.value === 'colour' ? 'asc' : sort.dir })}
             className="h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-[16px] font-semibold text-slate-900 sm:max-w-[220px] sm:flex-none">
             {SORTS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
           </select>
@@ -297,7 +308,7 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
             {cards.map((c) => <BrandRow key={c.brand} c={c} onOpen={onOpen} />)}
           </ul>
         )}
-      <p className="px-1 text-[12px] text-slate-500">Sold = last 30 days. Pill = weeks of stock left; "low" = models running low.</p>
+      <p className="px-1 text-[12px] text-slate-500">Sold = last 30 days. Pill = weeks of stock left: red under 4 (order), green 4–26, yellow over 26 (too much). "low" = models running low.</p>
     </section>
   );
 }
