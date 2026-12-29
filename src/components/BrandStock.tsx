@@ -435,11 +435,22 @@ function weeksText(r: ReorderRow): string {
   return w < 1 ? '<1 wk left' : w > 52 ? '52+ wk left' : `${Math.floor(w)} wk left`;
 }
 
-function ReorderLine({ r, brand }: { r: ReorderRow; brand: string }) {
+const PLAN_NOTE: Record<PlanLine['status'], { text: (l: PlanLine) => string; cls: string }> = {
+  in: { text: () => 'in budget', cls: 'text-[#0b5e36]' },
+  part: { text: (l) => `+${pcs(n(l.qty_over))} over budget`, cls: 'text-[#b42318]' },
+  over: { text: (l) => `+${pcs(n(l.qty_over))} over budget`, cls: 'text-[#b42318]' },
+  slow: { text: () => 'slow seller', cls: 'text-slate-500' },
+  consignment: { text: () => 'consignment', cls: 'text-[#1d4fb0]' },
+  no_cost: { text: (l) => `+${pcs(n(l.qty_over))} no cost`, cls: 'text-[#b42318]' },
+};
+
+function ReorderLine({ r, brand, plan }: { r: ReorderRow; brand: string; plan?: PlanLine }) {
   const v = VERDICT[r.verdict];
   const name = modelName(r.name, brand);
+  const qty = plan ? n(plan.qty_in) : n(r.qty);
+  const note = plan ? PLAN_NOTE[plan.status] : null;
   return (
-    <li className="grid grid-cols-[64px_minmax(0,1fr)_88px] items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
+    <li className="grid grid-cols-[64px_minmax(0,1fr)_96px] items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
       <Photo url={r.image_url} name={name} />
       <div className="flex min-w-0 flex-col gap-[3px]">
         <span className="text-[15px] font-semibold leading-tight">{name}{r.sku ? <span className="font-normal text-slate-400"> · {r.sku}</span> : null}</span>
@@ -447,10 +458,19 @@ function ReorderLine({ r, brand }: { r: ReorderRow; brand: string }) {
           Sold <b>{pcs(n(r.sold30))}</b> · Stock <b className={n(r.stock) < 0 ? 'text-[#b42318]' : ''}>{signed(n(r.stock))}</b>
           {n(r.on_order) > 0 && <> · On order <b>{pcs(n(r.on_order))}</b></>} · {weeksText(r)}
         </span>
+        {plan && (
+          <span className="flex items-center gap-1.5 text-[12px] text-slate-500 tabular-nums">
+            <MeterBars m={plan.meter} />
+            <span>{METER[plan.meter].label} demand{plan.per_piece != null && plan.meter !== 'slow' ? ` · ${pcs(Math.max(n(plan.per_piece), 1))} d/pc` : ''}
+              {plan.unit_cost != null && plan.status !== 'slow' && <> · {pcs(n(plan.unit_cost))} KD each</>}</span>
+          </span>
+        )}
       </div>
       <div className="flex flex-col items-center gap-[3px] text-center">
         <Pill tone={v.tone} className="w-full !px-1 !text-[12px]">{v.label}</Pill>
-        <span className="text-[18px] font-extrabold tabular-nums">{r.qty ? `+${pcs(n(r.qty))}` : '—'}</span>
+        <span className="text-[18px] font-extrabold tabular-nums">{qty ? `+${pcs(qty)}` : plan ? '0' : '—'}</span>
+        {note && <span className={`text-[11px] font-semibold leading-tight ${note.cls}`}>{note.text(plan!)}</span>}
+        {plan && (plan.status === 'over' || plan.status === 'part' || plan.status === 'no_cost') && <span className="text-[10.5px] leading-tight text-slate-500">needs an owner's OK</span>}
       </div>
     </li>
   );
@@ -605,23 +625,195 @@ function SoldOutDemand({ brand }: { brand: string }) {
   );
 }
 
+/* ----------------------------------------------------------- buying plan */
+
+interface PlanLine {
+  product_id: string; brand: string; need: number; meter: DemandMeter; per_piece: number | null;
+  status: 'in' | 'part' | 'over' | 'slow' | 'consignment' | 'no_cost'; why: 'brand' | 'budget' | null;
+  qty_in: number; qty_over: number; unit_cost: number | null;
+}
+interface Plan {
+  hidden?: boolean; month: string; is_owner: boolean; cap_pct: number;
+  budget: number | null; cap_kd: number | null; used: number | null; left: number | null; planned: number | null; over_kd: number | null;
+  stock_cost: number | null; stock_goal: number | null;
+  brand_used: number | null; brand_planned: number | null; brand_over: number | null;
+  lines: PlanLine[];
+}
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthName = (iso: string) => MONTH_NAMES[Number(iso.slice(5, 7)) - 1];
+function firstOfMonth(today: string, add: number): string {
+  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)) - 1 + add;
+  const d = new Date(Date.UTC(y, m, 1));
+  return d.toISOString().slice(0, 10);
+}
+
+function usePlan(brand: string, month: string) {
+  const [state, setState] = useState<{ key: string; plan: Plan | null; error: string | null }>({ key: '', plan: null, error: null });
+  const [tick, setTick] = useState(0);
+  const key = `${brand}|${month}|${tick}`;
+  useEffect(() => {
+    let live = true;
+    supabase.rpc('reorder_plan', { p_month: month, p_brand: brand }).then(({ data, error }) => {
+      if (live) setState({ key, plan: error ? null : (data as Plan), error: error ? error.message : null });
+    });
+    return () => { live = false; };
+  }, [brand, month, key]);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  return { plan: state.key === key ? state.plan : null, error: state.key === key ? state.error : null, loading: state.key !== key, reload };
+}
+
+const kd = (v: number | null) => (v == null ? '—' : `${pcs(n(v))} KD`);
+
+function BudgetEdit({ plan, onDone }: { plan: Plan; onDone: (saved: boolean) => void }) {
+  const [budget, setBudget] = useState(String(n(plan.budget)));
+  const [cap, setCap] = useState(String(n(plan.cap_pct)));
+  const [goal, setGoal] = useState(String(n(plan.stock_goal)));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    const b = Number(budget), c = Number(cap), g = Number(goal);
+    if (!(b >= 0) || !(c > 0 && c <= 100) || !(g >= 0)) { setErr('Budget and goal 0 or more; brand limit 1–100%'); return; }
+    setBusy(true); setErr(null);
+    const { error } = await supabase.from('buying_budget')
+      .update({ monthly_kd: Math.round(b), brand_cap_pct: c, stock_goal_kd: Math.round(g), updated_at: new Date().toISOString() }).eq('id', true);
+    setBusy(false);
+    if (error) { setErr("Didn't save"); return; }
+    onDone(true);
+  };
+  const field = (id: string, label: string, v: string, set: (s: string) => void, unit: string) => (
+    <label htmlFor={id} className="flex items-center justify-between gap-2 text-[14px]">
+      <span>{label}</span>
+      <span className="flex items-center gap-1.5">
+        <input id={id} type="number" inputMode="numeric" value={v} onChange={(e) => set(e.target.value)}
+          className="h-11 w-28 rounded-xl border border-slate-300 px-3 text-right text-[16px] tabular-nums text-slate-900" />
+        <span className="w-6 text-slate-500">{unit}</span>
+      </span>
+    </label>
+  );
+  return (
+    <div className="flex flex-col gap-2 border-t border-slate-100 pt-2">
+      {field('budget-monthly', 'Monthly budget at cost', budget, setBudget, 'KD')}
+      {field('budget-cap', 'Most one brand may take', cap, setCap, '%')}
+      {field('budget-goal', 'Owned stock goal at cost', goal, setGoal, 'KD')}
+      {err && <span className="text-[13px] font-bold text-[#b42318]">{err}</span>}
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={() => onDone(false)} className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 font-semibold text-slate-700">Cancel</button>
+        <button type="button" onClick={save} disabled={busy} className="min-h-[44px] rounded-xl bg-slate-900 px-4 font-semibold text-white disabled:opacity-60">Save</button>
+      </div>
+    </div>
+  );
+}
+
+/** The month's buying budget: owners see the money, managers only which lines fit. */
+function BudgetStrip({ brand, plan, error, loading, month, months, onMonth, onSaved }: {
+  brand: string; plan: Plan | null; error: string | null; loading: boolean;
+  month: string; months: string[]; onMonth: (m: string) => void; onSaved: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const tabs = (
+    <div className="grid w-full grid-cols-2 rounded-xl bg-slate-100 p-0.5" role="tablist" aria-label="Budget month">
+      {months.map((m, i) => (
+        <button key={m} type="button" role="tab" aria-selected={month === m} onClick={() => onMonth(m)}
+          className={`min-h-[40px] rounded-[10px] px-3 text-[13px] font-semibold ${month === m ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}>
+          {i === 0 ? 'This month' : 'Next month'} · {monthName(m).slice(0, 3)}
+        </button>
+      ))}
+    </div>
+  );
+  if (!plan) {
+    return (
+      <section aria-label="Buying budget" className="flex flex-col gap-2 rounded-[20px] border border-slate-200/80 bg-white px-4 py-3 shadow-sm">
+        {tabs}
+        {error ? <p className="text-[14px] font-semibold text-[#b42318]">Budget didn't load</p> : <Skeleton rows={2} />}
+      </section>
+    );
+  }
+  const inLines = plan.lines.filter((l) => l.status === 'in' || l.status === 'part');
+  const overLines = plan.lines.filter((l) => l.status === 'over' || l.status === 'part' || l.status === 'no_cost');
+  if (!plan.is_owner) {
+    return (
+      <section aria-label="Buying budget" className="flex flex-col gap-2 rounded-[20px] border border-slate-200/80 bg-white px-4 py-3 shadow-sm">
+        {tabs}
+        <p className="text-[14px] text-slate-700">{monthName(plan.month)} budget: <b>{inLines.length}</b> {inLines.length === 1 ? 'model fits' : 'models fit'}
+          {overLines.length > 0 && <>, <b className="text-[#b42318]">{overLines.length}</b> over budget (owner's OK)</>}.</p>
+      </section>
+    );
+  }
+  const budget = n(plan.budget), used = n(plan.used), planned = n(plan.planned);
+  const left = n(plan.left);
+  const scale = Math.max(budget, used + planned, 1);
+  const goal = n(plan.stock_goal), stock = n(plan.stock_cost);
+  const bTotal = n(plan.brand_used) + n(plan.brand_planned);
+  return (
+    <section aria-label="Buying budget" className={`flex flex-col gap-2.5 rounded-[20px] border border-slate-200/80 bg-white px-4 py-3 shadow-sm ${loading ? 'opacity-70' : ''}`}>
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">{tabs}</div>
+        {!editing && (
+          <button type="button" onClick={() => setEditing(true)} aria-label="Change budget"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">
+            <Pencil size={16} aria-hidden />
+          </button>
+        )}
+      </div>
+      <div className="flex flex-col">
+        <span className={`text-[24px] font-extrabold leading-tight tabular-nums ${left < 0 ? 'text-[#b42318]' : 'text-slate-900'}`}>
+          {left < 0 ? `${pcs(-left)} KD over` : `${pcs(left)} KD left`}
+        </span>
+        <span className="text-[13px] text-slate-500 tabular-nums">of the {monthName(plan.month)} budget, {kd(budget)} at cost</span>
+      </div>
+      <div className="relative flex h-3 overflow-hidden rounded-full bg-[#edf1f5]" aria-hidden>
+        <span className="block h-full bg-slate-500" style={{ width: `${Math.min(used, scale) / scale * 100}%` }} />
+        <span className="block h-full bg-[#1f9d55]" style={{ width: `${planned / scale * 100}%` }} />
+        {used + planned < budget ? null : <span className="absolute inset-y-0 border-r-2 border-slate-900" style={{ left: `${budget / scale * 100}%` }} />}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12.5px] text-slate-600 tabular-nums">
+        <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-slate-500 align-middle" />Used {kd(used)}</span>
+        <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#1f9d55] align-middle" />Suggested {kd(planned)}</span>
+        {n(plan.over_kd) > 0 && <span className="font-semibold text-[#b42318]">Over budget {kd(n(plan.over_kd))} · owner's OK</span>}
+      </div>
+      <p className="text-[12.5px] text-slate-600 tabular-nums">
+        {brand}: <b className="text-slate-900">{pcs(bTotal)}</b> of {kd(plan.cap_kd)} ({n(plan.cap_pct)}% limit)
+        {n(plan.brand_over) > 0 && <span className="font-semibold text-[#b42318]"> · {kd(plan.brand_over)} over</span>}
+      </p>
+      <p className="border-t border-slate-100 pt-2 text-[12.5px] text-slate-600 tabular-nums">
+        Owned stock at cost <b className="text-slate-900">{kd(stock)}</b> · goal {kd(goal)}
+        {stock > goal ? <b className="text-[#b26b00]"> · {pcs(stock - goal)} KD above</b> : <b className="text-[#0e8a4f]"> · {pcs(goal - stock)} KD under</b>}
+      </p>
+      {editing && <BudgetEdit plan={plan} onDone={(saved) => { setEditing(false); if (saved) onSaved(); }} />}
+    </section>
+  );
+}
+
 function Reorder({ d, onSaved }: { d: BrandDetail; onSaved: () => void }) {
   const [showWait, setShowWait] = useState(false);
+  const months = useMemo(() => [firstOfMonth(d.today, 0), firstOfMonth(d.today, 1)], [d.today]);
+  const [month, setMonth] = useState(months[0]);
+  const showPlan = !d.shops_only;
+  const { plan: rawPlan, error: planErr, loading: planLoading, reload } = usePlan(d.brand, month);
+  const plan = showPlan && rawPlan && !rawPlan.hidden ? rawPlan : null;
+  const byId = useMemo(() => new Map((plan?.lines ?? []).map((l) => [l.product_id, l])), [plan]);
   const active = d.reorder.filter((r) => r.verdict !== 'wait');
   const waiting = d.reorder.filter((r) => r.verdict === 'wait');
-  const toOrder = d.reorder.filter((r) => r.qty && (r.verdict === 'now' || r.verdict === 'soon'));
-  const total = toOrder.reduce((s, r) => s + n(r.qty), 0);
+  const toOrder = plan
+    ? d.reorder.filter((r) => n(byId.get(r.product_id)?.qty_in) > 0)
+    : d.reorder.filter((r) => r.qty && (r.verdict === 'now' || r.verdict === 'soon'));
+  const total = plan ? toOrder.reduce((s, r) => s + n(byId.get(r.product_id)?.qty_in), 0) : toOrder.reduce((s, r) => s + n(r.qty), 0);
+  const overPcs = plan ? plan.lines.reduce((s, l) => s + n(l.qty_over), 0) : 0;
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-3">
       <div className="flex items-baseline justify-between rounded-2xl bg-slate-900 px-4 py-3 text-white">
-        <span className="text-[14px] font-semibold">To order</span>
+        <span className="text-[14px] font-semibold">To order{plan ? <span className="block text-[12px] font-normal text-slate-300">{overPcs > 0 ? `+${pcs(overPcs)} pcs over budget` : 'within budget'}</span> : null}</span>
         <span className="text-[26px] font-extrabold tabular-nums">{pcs(total)} <span className="text-[14px] font-semibold text-slate-300">pcs · {toOrder.length} {toOrder.length === 1 ? 'model' : 'models'}</span></span>
       </div>
+      {showPlan && (rawPlan == null || !rawPlan.hidden) && (
+        <BudgetStrip brand={d.brand} plan={plan} error={planErr} loading={planLoading} month={month} months={months} onMonth={setMonth} onSaved={reload} />
+      )}
       <LeadTime d={d} onSaved={onSaved} />
       {d.shops_only && <p><Pill tone="blue">Shops only</Pill></p>}
       <div className="rounded-[20px] border border-slate-200/80 bg-white px-3 shadow-sm">
         {active.length === 0 && waiting.length === 0 && <p className="py-4 text-[15px] font-semibold text-slate-500">No models</p>}
-        <ul>{active.map((r) => <ReorderLine key={r.product_id} r={r} brand={d.brand} />)}</ul>
+        <ul>{active.map((r) => <ReorderLine key={r.product_id} r={r} brand={d.brand} plan={byId.get(r.product_id)} />)}</ul>
         {waiting.length > 0 && (
           <>
             <button type="button" onClick={() => setShowWait((v) => !v)} aria-expanded={showWait}
@@ -629,7 +821,7 @@ function Reorder({ d, onSaved }: { d: BrandDetail; onSaved: () => void }) {
               <span><Pill tone="grey">Wait</Pill> <span className="ml-1 tabular-nums">{pcs(waiting.length)} models · {pcs(waiting.reduce((s, r) => s + Math.max(n(r.stock), 0), 0))} pcs</span></span>
               <span>{showWait ? 'Hide' : 'Show'}</span>
             </button>
-            {showWait && <ul className="border-t border-slate-100">{waiting.map((r) => <ReorderLine key={r.product_id} r={r} brand={d.brand} />)}</ul>}
+            {showWait && <ul className="border-t border-slate-100">{waiting.map((r) => <ReorderLine key={r.product_id} r={r} brand={d.brand} plan={byId.get(r.product_id)} />)}</ul>}
           </>
         )}
       </div>
