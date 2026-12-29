@@ -70,16 +70,16 @@ const TILE: Record<BoardTone, string> = {
 };
 
 /** A read through brand_stock() (or another per-brand function): the answer, or why not. Keeps the last good answer. */
-function useBrandStock<T>(brand: string | null, fn: 'brand_stock' | 'sold_out_demand' = 'brand_stock') {
+function useBrandStock<T>(brand: string | null, fn: 'brand_stock' | 'sold_out_demand' = 'brand_stock', kind: Kind | null = null) {
   const [data, setData] = useState<{ key: string; value: T; at: number } | null>(null);
   const [error, setError] = useState<{ key: string; msg: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const gen = useRef(0);
-  const key = `${fn}:${brand ?? ''}`;
+  const key = `${fn}:${brand ?? ''}:${kind ?? ''}`;
   const start = useCallback(() => {
     const g = ++gen.current;
     const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timed out')), 20_000));
-    Promise.race([supabase.rpc(fn, brand ? { p_brand: brand } : {}), timeout]).then(
+    Promise.race([supabase.rpc(fn, { ...(brand ? { p_brand: brand } : {}), ...(kind ? { p_kind: kind } : {}) }), timeout]).then(
       ({ data: d, error: e }) => {
         if (g !== gen.current) return;
         if (e || !d) { setError({ key, msg: e?.message ?? 'no answer' }); setLoading(false); return; }
@@ -87,7 +87,7 @@ function useBrandStock<T>(brand: string | null, fn: 'brand_stock' | 'sold_out_de
       },
       (e: unknown) => { if (g === gen.current) { setError({ key, msg: e instanceof Error ? e.message : String(e) }); setLoading(false); } },
     );
-  }, [brand, fn, key]);
+  }, [brand, fn, kind, key]);
   const retry = useCallback(() => { setLoading(true); start(); }, [start]);
   useEffect(() => { start(); }, [start]);
   const value = data && data.key === key ? data : null;
@@ -180,6 +180,16 @@ const SORTS: { key: SortKey; label: string }[] = [
 ];
 const SORT_STORE = 'tk:brands-sort';
 
+/** Which products the brand list counts: everything, watches only, or everything but watches. */
+type Kind = 'watches' | 'acc';
+const KINDS: { key: Kind | null; label: string }[] = [
+  { key: null, label: 'All' }, { key: 'watches', label: 'Watches' }, { key: 'acc', label: 'Accessories' },
+];
+const KIND_STORE = 'tk:brands-kind';
+function readKind(): Kind | null {
+  try { const v = localStorage.getItem(KIND_STORE); return v === 'watches' || v === 'acc' ? v : null; } catch { return null; }
+}
+
 /** Colour sort: red (order now), amber (too much), green (healthy); grey (no sales) always last. */
 const COLOUR_RANK: Partial<Record<BoardTone, number>> = { red: 0, amber: 1, green: 2 };
 const colourRank = (c: BrandCard, dir: SortDir) => {
@@ -251,7 +261,12 @@ function BrandRow({ c, onOpen }: { c: BrandCard; onOpen: (brand: string) => void
 }
 
 export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
-  const { value, at, error, loading, retry } = useBrandStock<Board>(null);
+  const [kind, setKindState] = useState(readKind);
+  const setKind = (k: Kind | null) => {
+    setKindState(k);
+    try { if (k) localStorage.setItem(KIND_STORE, k); else localStorage.removeItem(KIND_STORE); } catch { /* not kept: fine */ }
+  };
+  const { value, at, error, loading, retry } = useBrandStock<Board>(null, 'brand_stock', kind);
   const [sort, setSortState] = useState(readSort);
   const setSort = (next: { key: SortKey; dir: SortDir }) => {
     setSortState(next);
@@ -269,18 +284,19 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
     return list;
   }, [value, sort]);
 
-  if (!value) {
-    return (
-      <BoardCard id="brands" label="Brands" busy={loading}>
-        {error ? <Failed error={error} busy={loading} onRetry={retry} /> : <Skeleton rows={4} />}
-      </BoardCard>
-    );
-  }
   const dirLabel = sort.key === 'name' ? (sort.dir === 'asc' ? 'A → Z' : 'Z → A')
     : sort.key === 'colour' ? (sort.dir === 'asc' ? 'Red first' : 'Green first')
     : (sort.dir === 'desc' ? 'High → low' : 'Low → high');
   return (
     <section aria-label="Brands" className="flex flex-col gap-2">
+      <div role="group" aria-label="Show" className="grid grid-cols-3 gap-1 rounded-xl border border-slate-300 bg-white p-1 sm:max-w-[360px]">
+        {KINDS.map((o) => (
+          <button key={o.label} type="button" aria-pressed={kind === o.key} onClick={() => setKind(o.key)}
+            className={`h-9 rounded-lg text-[14px] font-semibold ${kind === o.key ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-50'}`}>
+            {o.label}
+          </button>
+        ))}
+      </div>
       <div className="flex items-center gap-2">
         <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] font-semibold text-slate-500 sm:flex-none">
           Sort
@@ -295,6 +311,11 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
           <span aria-hidden className="text-[16px] leading-none">{sort.dir === 'desc' ? '↓' : '↑'}</span>{dirLabel}
         </button>
       </div>
+      {!value ? (
+        <BoardCard id="brands" label="Brands" busy={loading}>
+          {error ? <Failed error={error} busy={loading} onRetry={retry} /> : <Skeleton rows={4} />}
+        </BoardCard>
+      ) : <>
       {(value.shops_only || (error && at)) && (
         <div className="flex flex-wrap items-center gap-2">
           {value.shops_only && <Pill tone="blue">Shops only</Pill>}
@@ -308,7 +329,8 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
             {cards.map((c) => <BrandRow key={c.brand} c={c} onOpen={onOpen} />)}
           </ul>
         )}
-      <p className="px-1 text-[12px] text-slate-500">Sold = last 30 days. Pill = weeks of stock left: red under 4 (order), green 4–26, yellow over 26 (too much). "low" = models running low.</p>
+      <p className="px-1 text-[12px] text-slate-500">Sold = last 30 days. Pill = weeks of stock left: red under 4 (order), green 4–26, yellow over 26 (too much). "low" = models running low.{kind === 'acc' ? ' Accessories = everything but watches (straps too).' : ''}</p>
+      </>}
     </section>
   );
 }
