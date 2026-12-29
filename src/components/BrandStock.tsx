@@ -442,6 +442,7 @@ const PLAN_NOTE: Record<PlanLine['status'], { text: (l: PlanLine) => string; cls
   slow: { text: () => 'slow seller', cls: 'text-slate-500' },
   consignment: { text: () => 'consignment', cls: 'text-[#1d4fb0]' },
   no_cost: { text: (l) => `+${pcs(n(l.qty_over))} no cost`, cls: 'text-[#b42318]' },
+  outside: { text: () => 'outside budget', cls: 'text-[#1d4fb0]' },
 };
 
 function ReorderLine({ r, brand, plan }: { r: ReorderRow; brand: string; plan?: PlanLine }) {
@@ -629,7 +630,7 @@ function SoldOutDemand({ brand }: { brand: string }) {
 
 interface PlanLine {
   product_id: string; brand: string; need: number; meter: DemandMeter; per_piece: number | null;
-  status: 'in' | 'part' | 'over' | 'slow' | 'consignment' | 'no_cost'; why: 'brand' | 'budget' | null;
+  status: 'in' | 'part' | 'over' | 'slow' | 'consignment' | 'no_cost' | 'outside'; why: 'brand' | 'budget' | null;
   qty_in: number; qty_over: number; unit_cost: number | null;
 }
 interface Plan {
@@ -637,6 +638,7 @@ interface Plan {
   budget: number | null; cap_kd: number | null; used: number | null; left: number | null; planned: number | null; over_kd: number | null;
   stock_cost: number | null; stock_goal: number | null;
   brand_used: number | null; brand_planned: number | null; brand_over: number | null;
+  brand_outside?: boolean; outside_kd?: number | null; brand_outside_kd?: number | null; outside_brands?: string[];
   lines: PlanLine[];
 }
 
@@ -735,8 +737,8 @@ function BudgetStrip({ brand, plan, error, loading, month, months, onMonth, onSa
     return (
       <section aria-label="Buying budget" className="flex flex-col gap-2 rounded-[20px] border border-slate-200/80 bg-white px-4 py-3 shadow-sm">
         {tabs}
-        <p className="text-[14px] text-slate-700">{monthName(plan.month)} budget: <b>{inLines.length}</b> {inLines.length === 1 ? 'model fits' : 'models fit'}
-          {overLines.length > 0 && <>, <b className="text-[#b42318]">{overLines.length}</b> over budget (owner's OK)</>}.</p>
+        {plan.brand_outside ? <p className="text-[14px] text-slate-700">{brand} is outside the {monthName(plan.month)} buying budget: suggested quantities in full.</p> : <p className="text-[14px] text-slate-700">{monthName(plan.month)} budget: <b>{inLines.length}</b> {inLines.length === 1 ? 'model fits' : 'models fit'}
+          {overLines.length > 0 && <>, <b className="text-[#b42318]">{overLines.length}</b> over budget (owner's OK)</>}.</p>}
       </section>
     );
   }
@@ -771,11 +773,18 @@ function BudgetStrip({ brand, plan, error, loading, month, months, onMonth, onSa
         <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-slate-500 align-middle" />Used {kd(used)}</span>
         <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-[#1f9d55] align-middle" />Suggested {kd(planned)}</span>
         {n(plan.over_kd) > 0 && <span className="font-semibold text-[#b42318]">Over budget {kd(n(plan.over_kd))} · owner's OK</span>}
+        {n(plan.outside_kd) > 0 && <span className="text-[#1d4fb0]">Outside budget ({(plan.outside_brands ?? []).map((b) => b.replace(/ - .*$/, '')).join(', ')}) {kd(n(plan.outside_kd))}</span>}
       </div>
-      <p className="text-[12.5px] text-slate-600 tabular-nums">
-        {brand}: <b className="text-slate-900">{pcs(bTotal)}</b> of {kd(plan.cap_kd)} ({n(plan.cap_pct)}% limit)
-        {n(plan.brand_over) > 0 && <span className="font-semibold text-[#b42318]"> · {kd(plan.brand_over)} over</span>}
-      </p>
+      {plan.brand_outside ? (
+        <p className="text-[12.5px] text-slate-600 tabular-nums">
+          <b className="text-[#1d4fb0]">{brand} is outside the budget</b> · suggested {kd(plan.brand_outside_kd ?? 0)} at cost, not counted above
+        </p>
+      ) : (
+        <p className="text-[12.5px] text-slate-600 tabular-nums">
+          {brand}: <b className="text-slate-900">{pcs(bTotal)}</b> of {kd(plan.cap_kd)} ({n(plan.cap_pct)}% limit)
+          {n(plan.brand_over) > 0 && <span className="font-semibold text-[#b42318]"> · {kd(plan.brand_over)} over</span>}
+        </p>
+      )}
       <p className="border-t border-slate-100 pt-2 text-[12.5px] text-slate-600 tabular-nums">
         Owned stock at cost <b className="text-slate-900">{kd(stock)}</b> · goal {kd(goal)}
         {stock > goal ? <b className="text-[#b26b00]"> · {pcs(stock - goal)} KD above</b> : <b className="text-[#0e8a4f]"> · {pcs(goal - stock)} KD under</b>}
