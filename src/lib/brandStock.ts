@@ -35,7 +35,7 @@ export const coverText = (weeks: number | null) => (weeks == null ? '—' : week
 export function trend(now: number, before: number): { text: string; tone: BoardTone } | null {
   if (before <= 0) return now > 0 ? { text: '▲ new', tone: 'green' } : null;
   const pct = ((now - before) / before) * 100;
-  if (pct > 300) return { text: `▲ was ${short(before)}`, tone: 'green' };
+  if (pct > 300) return { text: `▲ was ${short(before)} KD`, tone: 'green' };
   if (Math.round(pct) === 0) return { text: '0%', tone: 'grey' };
   return pct > 0 ? { text: `▲ ${Math.round(pct)}%`, tone: 'green' } : { text: `▼ ${Math.round(-pct)}%`, tone: 'red' };
 }
