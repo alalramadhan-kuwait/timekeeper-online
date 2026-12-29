@@ -635,6 +635,7 @@ interface PlanLine {
 }
 interface Plan {
   hidden?: boolean; month: string; is_owner: boolean; cap_pct: number;
+  provisional?: boolean; budget_source?: 'quarter' | 'monthly_x3'; half_alert?: boolean | null; mid?: string;
   budget: number | null; cap_kd: number | null; used: number | null; left: number | null; planned: number | null; over_kd: number | null;
   stock_cost: number | null; stock_goal: number | null;
   brand_used: number | null; brand_planned: number | null; brand_over: number | null;
@@ -642,10 +643,10 @@ interface Plan {
   lines: PlanLine[];
 }
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const monthName = (iso: string) => MONTH_NAMES[Number(iso.slice(5, 7)) - 1];
-function firstOfMonth(today: string, add: number): string {
-  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)) - 1 + add;
+/** "Q1 2027" for the first day of a quarter (yyyy-mm-dd). */
+const quarterName = (iso: string) => `Q${Math.floor((Number(iso.slice(5, 7)) - 1) / 3) + 1} ${iso.slice(0, 4)}`;
+function firstOfQuarter(today: string, add: number): string {
+  const y = Number(today.slice(0, 4)), m = Math.floor((Number(today.slice(5, 7)) - 1) / 3) * 3 + add * 3;
   const d = new Date(Date.UTC(y, m, 1));
   return d.toISOString().slice(0, 10);
 }
@@ -675,12 +676,17 @@ function BudgetEdit({ plan, onDone }: { plan: Plan; onDone: (saved: boolean) => 
   const [err, setErr] = useState<string | null>(null);
   const save = async () => {
     const b = Number(budget), c = Number(cap), g = Number(goal);
-    if (!(b >= 0) || !(c > 0 && c <= 100) || !(g >= 0)) { setErr('Budget and goal 0 or more; brand limit 1–100%'); return; }
+    if (!(b >= 0) || !(c > 0 && c <= 100) || !(g >= 0)) { setErr('Limit and goal 0 or more; brand limit 1–100%'); return; }
     setBusy(true); setErr(null);
-    const { error } = await supabase.from('buying_budget')
-      .update({ monthly_kd: Math.round(b), brand_cap_pct: c, stock_goal_kd: Math.round(g), updated_at: new Date().toISOString() }).eq('id', true);
+    const now = new Date().toISOString();
+    const [qr, sr] = await Promise.all([
+      supabase.from('buying_budget_quarters')
+        .upsert({ quarter_start: plan.month, kd: Math.round(b), provisional: false, updated_at: now }, { onConflict: 'quarter_start' }),
+      supabase.from('buying_budget')
+        .update({ brand_cap_pct: c, stock_goal_kd: Math.round(g), updated_at: now }).eq('id', true),
+    ]);
     setBusy(false);
-    if (error) { setErr("Didn't save"); return; }
+    if (qr.error || sr.error) { setErr("Didn't save"); return; }
     onDone(true);
   };
   const field = (id: string, label: string, v: string, set: (s: string) => void, unit: string) => (
@@ -695,7 +701,7 @@ function BudgetEdit({ plan, onDone }: { plan: Plan; onDone: (saved: boolean) => 
   );
   return (
     <div className="flex flex-col gap-2 border-t border-slate-100 pt-2">
-      {field('budget-monthly', 'Monthly budget at cost', budget, setBudget, 'KD')}
+      {field('budget-quarter', `${quarterName(plan.month)} limit at cost`, budget, setBudget, 'KD')}
       {field('budget-cap', 'Most one brand may take', cap, setCap, '%')}
       {field('budget-goal', 'Owned stock goal at cost', goal, setGoal, 'KD')}
       {err && <span className="text-[13px] font-bold text-[#b42318]">{err}</span>}
@@ -714,11 +720,11 @@ function BudgetStrip({ brand, plan, error, loading, month, months, onMonth, onSa
 }) {
   const [editing, setEditing] = useState(false);
   const tabs = (
-    <div className="grid w-full grid-cols-2 rounded-xl bg-slate-100 p-0.5" role="tablist" aria-label="Budget month">
+    <div className="grid w-full grid-cols-2 rounded-xl bg-slate-100 p-0.5" role="tablist" aria-label="Budget quarter">
       {months.map((m, i) => (
         <button key={m} type="button" role="tab" aria-selected={month === m} onClick={() => onMonth(m)}
           className={`min-h-[40px] rounded-[10px] px-3 text-[13px] font-semibold ${month === m ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'}`}>
-          {i === 0 ? 'This month' : 'Next month'} · {monthName(m).slice(0, 3)}
+          {i === 0 ? 'This quarter' : 'Next quarter'} · {quarterName(m).slice(0, 2)}
         </button>
       ))}
     </div>
@@ -737,7 +743,7 @@ function BudgetStrip({ brand, plan, error, loading, month, months, onMonth, onSa
     return (
       <section aria-label="Buying budget" className="flex flex-col gap-2 rounded-[20px] border border-slate-200/80 bg-white px-4 py-3 shadow-sm">
         {tabs}
-        {plan.brand_outside ? <p className="text-[14px] text-slate-700">{brand} is outside the {monthName(plan.month)} buying budget: suggested quantities in full.</p> : <p className="text-[14px] text-slate-700">{monthName(plan.month)} budget: <b>{inLines.length}</b> {inLines.length === 1 ? 'model fits' : 'models fit'}
+        {plan.brand_outside ? <p className="text-[14px] text-slate-700">{brand} is outside the {quarterName(plan.month)} buying budget: suggested quantities in full.</p> : <p className="text-[14px] text-slate-700">{quarterName(plan.month)} budget: <b>{inLines.length}</b> {inLines.length === 1 ? 'model fits' : 'models fit'}
           {overLines.length > 0 && <>, <b className="text-[#b42318]">{overLines.length}</b> over budget (owner's OK)</>}.</p>}
       </section>
     );
@@ -762,8 +768,16 @@ function BudgetStrip({ brand, plan, error, loading, month, months, onMonth, onSa
         <span className={`text-[24px] font-extrabold leading-tight tabular-nums ${left < 0 ? 'text-[#b42318]' : 'text-slate-900'}`}>
           {left < 0 ? `${pcs(-left)} KD over` : `${pcs(left)} KD left`}
         </span>
-        <span className="text-[13px] text-slate-500 tabular-nums">of the {monthName(plan.month)} budget, {kd(budget)} at cost</span>
+        <span className="text-[13px] text-slate-500 tabular-nums">
+          of the {quarterName(plan.month)} limit, {kd(budget)} at cost
+          {plan.provisional && <b className="ml-1.5 rounded-md bg-[#fff4e0] px-1.5 py-0.5 text-[11.5px] font-semibold text-[#8a5300]">{plan.budget_source === 'monthly_x3' ? 'no quarter limit set · 3 × monthly' : 'provisional'}</b>}
+        </span>
       </div>
+      {plan.half_alert && (
+        <p role="alert" className="rounded-xl bg-[#fdecea] px-3 py-2 text-[13px] font-semibold text-[#b42318]">
+          Half the {quarterName(plan.month)} limit is already used, before the middle of the quarter.
+        </p>
+      )}
       <div className="relative flex h-3 overflow-hidden rounded-full bg-[#edf1f5]" aria-hidden>
         <span className="block h-full bg-slate-500" style={{ width: `${Math.min(used, scale) / scale * 100}%` }} />
         <span className="block h-full bg-[#1f9d55]" style={{ width: `${planned / scale * 100}%` }} />
@@ -796,7 +810,7 @@ function BudgetStrip({ brand, plan, error, loading, month, months, onMonth, onSa
 
 function Reorder({ d, onSaved }: { d: BrandDetail; onSaved: () => void }) {
   const [showWait, setShowWait] = useState(false);
-  const months = useMemo(() => [firstOfMonth(d.today, 0), firstOfMonth(d.today, 1)], [d.today]);
+  const months = useMemo(() => [firstOfQuarter(d.today, 0), firstOfQuarter(d.today, 1)], [d.today]);
   const [month, setMonth] = useState(months[0]);
   const showPlan = !d.shops_only;
   const { plan: rawPlan, error: planErr, loading: planLoading, reload } = usePlan(d.brand, month);
