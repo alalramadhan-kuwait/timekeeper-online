@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.13.0",
+    "date": "2026-12-29",
+    "title": "Watches or accessories on the Brands list",
+    "changes": [
+      "Stock → Brands has three buttons at the top: All, Watches and Accessories. Every number on the list (stock, sold, weeks left, low, idle, recount) then counts only those products. Accessories means everything that is not a watch, straps included. The app remembers your choice."
+    ]
+  },
+  {
     "version": "4.12.0",
     "date": "2026-12-29",
     "title": "Sort brands by colour",
