@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.7.0",
+    "date": "2026-12-29",
+    "title": "How fast sold-out watches went",
+    "changes": [
+      "A brand's Reorder page now lists its sold-out watches with their photo, how many days the last delivery lasted, and a Strong / Medium / Slow meter for how easy each one is to sell, with the pieces sold in the last 90 days."
+    ]
+  },
+  {
     "version": "4.6.1",
     "date": "2026-12-28",
     "title": "Cancelling approved leave",

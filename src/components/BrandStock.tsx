@@ -78,17 +78,17 @@ const TILE: Record<BoardTone, string> = {
   grey: 'bg-[#f6f7f9] text-slate-700',
 };
 
-/** A read through brand_stock(): the answer, or why not. Keeps the last good answer. */
-function useBrandStock<T>(brand: string | null) {
+/** A read through brand_stock() (or another per-brand function): the answer, or why not. Keeps the last good answer. */
+function useBrandStock<T>(brand: string | null, fn: 'brand_stock' | 'sold_out_demand' = 'brand_stock') {
   const [data, setData] = useState<{ key: string; value: T; at: number } | null>(null);
   const [error, setError] = useState<{ key: string; msg: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const gen = useRef(0);
-  const key = brand ?? '';
+  const key = `${fn}:${brand ?? ''}`;
   const start = useCallback(() => {
     const g = ++gen.current;
     const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timed out')), 20_000));
-    Promise.race([supabase.rpc('brand_stock', brand ? { p_brand: brand } : {}), timeout]).then(
+    Promise.race([supabase.rpc(fn, brand ? { p_brand: brand } : {}), timeout]).then(
       ({ data: d, error: e }) => {
         if (g !== gen.current) return;
         if (e || !d) { setError({ key, msg: e?.message ?? 'no answer' }); setLoading(false); return; }
@@ -96,7 +96,7 @@ function useBrandStock<T>(brand: string | null) {
       },
       (e: unknown) => { if (g === gen.current) { setError({ key, msg: e instanceof Error ? e.message : String(e) }); setLoading(false); } },
     );
-  }, [brand, key]);
+  }, [brand, fn, key]);
   const retry = useCallback(() => { setLoading(true); start(); }, [start]);
   useEffect(() => { start(); }, [start]);
   const value = data && data.key === key ? data : null;
@@ -467,6 +467,113 @@ function LeadTime({ d, onSaved }: { d: BrandDetail; onSaved: () => void }) {
   );
 }
 
+/* ------------------------------------------------------- sold-out demand */
+
+type DemandMeter = 'strong' | 'medium' | 'slow' | 'unknown';
+interface DemandRow {
+  product_id: string; name: string; sku: string | null; image_url: string | null; photo_similar: boolean;
+  stock: number; on_order: number; sold90: number;
+  arrived: string | null; approx: boolean | null; pcs: number | null; last_sale: string | null;
+  days: number | null; per_piece: number | null; presold: boolean; meter: DemandMeter;
+}
+interface Demand { brand: string; today: string; shops_only: boolean; items: DemandRow[] }
+
+const METER: Record<DemandMeter, { label: string; tone: BoardTone; bars: number; color: string }> = {
+  strong: { label: 'Strong', tone: 'green', bars: 3, color: 'bg-[#1f9d55]' },
+  medium: { label: 'Medium', tone: 'amber', bars: 2, color: 'bg-[#e8a317]' },
+  slow: { label: 'Slow', tone: 'red', bars: 1, color: 'bg-[#d64545]' },
+  unknown: { label: 'No delivery', tone: 'grey', bars: 0, color: 'bg-slate-300' },
+};
+
+function MeterBars({ m }: { m: DemandMeter }) {
+  const v = METER[m];
+  return (
+    <span className="flex items-end gap-[3px]" aria-hidden>
+      {[0, 1, 2].map((i) => (
+        <span key={i} className={`w-[9px] rounded-[3px] ${i < v.bars ? v.color : 'bg-slate-200'}`} style={{ height: 8 + i * 6 }} />
+      ))}
+    </span>
+  );
+}
+
+/** "3 pcs in ~200 days", "Sold before it came", or why there is no answer. */
+function stayedText(r: DemandRow): string {
+  if (!r.arrived || r.pcs == null) return 'No delivery on record';
+  const p = `${pcs(n(r.pcs))} ${n(r.pcs) === 1 ? 'pc' : 'pcs'}`;
+  if (r.presold) return `${p} · sold before it came`;
+  const d = n(r.days);
+  return `${p} in ${r.approx ? '~' : ''}${pcs(d)} ${d === 1 ? 'day' : 'days'}`;
+}
+
+function DemandLine({ r, brand }: { r: DemandRow; brand: string }) {
+  const v = METER[r.meter];
+  const name = modelName(r.name, brand);
+  return (
+    <li className="grid grid-cols-[64px_minmax(0,1fr)_88px] items-center gap-3 border-b border-slate-100 py-2.5 last:border-0">
+      <Photo url={r.image_url} name={r.photo_similar ? `${name} (similar model)` : name} />
+      <div className="flex min-w-0 flex-col gap-[3px]">
+        <span className="text-[15px] font-semibold leading-tight">{name}{r.sku ? <span className="font-normal text-slate-400"> · {r.sku}</span> : null}</span>
+        <span className="text-[12.5px] text-slate-600 tabular-nums">
+          <b className="text-slate-900">{stayedText(r)}</b>
+          {r.arrived && <> · came {r.approx ? '~' : ''}{dayMonth(r.arrived)}</>}
+          {r.last_sale && <> · last sold {dayMonth(r.last_sale)}</>}
+        </span>
+        <span className="text-[12.5px] text-slate-600 tabular-nums">
+          Sold 90d <b className="text-slate-900">{pcs(n(r.sold90))}</b>
+          {n(r.on_order) > 0 && <> · On order <b className="text-slate-900">{pcs(n(r.on_order))}</b></>}
+          {r.photo_similar && <span className="text-slate-400"> · similar photo</span>}
+        </span>
+      </div>
+      <div className="flex flex-col items-center gap-1.5 text-center">
+        <MeterBars m={r.meter} />
+        <Pill tone={v.tone} className="w-full !px-1 !text-[12px]">{v.label}</Pill>
+        {r.per_piece != null && !r.presold && <span className="text-[11.5px] leading-none text-slate-500 tabular-nums">{r.approx ? '~' : ''}{pcs(Math.max(n(r.per_piece), 1))} d/pc</span>}
+      </div>
+    </li>
+  );
+}
+
+/** Watches of the brand that ran out: how long the last delivery lasted, and how easy they are to sell. */
+function SoldOutDemand({ brand }: { brand: string }) {
+  const { value: d, error, loading, retry } = useBrandStock<Demand>(brand, 'sold_out_demand');
+  const [all, setAll] = useState(false);
+  const items = d?.items ?? [];
+  const shown = all ? items : items.slice(0, 8);
+  const count = (m: DemandMeter) => items.filter((r) => r.meter === m).length;
+  return (
+    <section aria-label="Sold out" className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 px-1">
+        <h2 className="text-[16px] font-bold">Sold out · how fast they went</h2>
+        {items.length > 0 && (
+          <span className="flex gap-1.5">
+            {(['strong', 'medium', 'slow'] as const).filter((m) => count(m) > 0).map((m) => (
+              <Pill key={m} tone={METER[m].tone} className="!text-[12px]">{count(m)} {METER[m].label.toLowerCase()}</Pill>
+            ))}
+          </span>
+        )}
+      </div>
+      <p className="px-1 text-[12.5px] text-slate-500">Days from the last delivery to its last sale, per piece. Up to 7 days a piece is strong, up to 30 medium, more is slow. ~ means the delivery date is approximate.</p>
+      <div className="rounded-[20px] border border-slate-200/80 bg-white px-3 shadow-sm">
+        {!d ? (
+          error ? <Failed error={error} busy={loading} onRetry={retry} /> : <div className="py-3"><Skeleton rows={3} /></div>
+        ) : items.length === 0 ? (
+          <p className="py-4 text-[15px] font-semibold text-slate-500">Nothing sold out that sold in the last year</p>
+        ) : (
+          <>
+            <ul>{shown.map((r) => <DemandLine key={r.product_id} r={r} brand={brand} />)}</ul>
+            {items.length > 8 && (
+              <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all}
+                className="flex min-h-[48px] w-full items-center justify-center border-t border-slate-100 text-[14px] font-semibold text-slate-600">
+                {all ? 'Show fewer' : `Show all ${pcs(items.length)}`}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function Reorder({ d, onSaved }: { d: BrandDetail; onSaved: () => void }) {
   const [showWait, setShowWait] = useState(false);
   const active = d.reorder.filter((r) => r.verdict !== 'wait');
@@ -495,6 +602,7 @@ function Reorder({ d, onSaved }: { d: BrandDetail; onSaved: () => void }) {
           </>
         )}
       </div>
+      <SoldOutDemand brand={d.brand} />
     </div>
   );
 }
