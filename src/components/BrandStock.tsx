@@ -60,15 +60,6 @@ export interface BrandDetail extends Board {
 
 /* ----------------------------------------------------------------- helpers */
 
-function typeLine(c: BrandCard): string {
-  const parts: string[] = [];
-  if (n(c.t_watches)) parts.push(`Watches ${pcs(n(c.t_watches))}`);
-  if (n(c.t_straps)) parts.push(`Straps ${pcs(n(c.t_straps))}`);
-  if (n(c.t_acc)) parts.push(`Acc ${pcs(n(c.t_acc))}`);
-  if (n(c.t_other)) parts.push(`Other ${pcs(n(c.t_other))}`);
-  return parts.join(' · ') || 'No stock';
-}
-
 const TILE: Record<BoardTone, string> = {
   green: 'bg-[#dff5e8] text-[#0b5e36]',
   red: 'bg-[#fde8e6] text-[#b42318]',
@@ -175,66 +166,97 @@ function Logo({ url, brand, height = 48, maxWidth = 180 }: { url: string | null;
 
 /* ------------------------------------------------------------------ cards */
 
-type SortKey = 'sales' | 'running' | 'dead';
+type SortKey = 'sales' | 'stock' | 'cover' | 'running' | 'dead' | 'oversold' | 'name';
+type SortDir = 'desc' | 'asc';
 const SORTS: { key: SortKey; label: string }[] = [
   { key: 'sales', label: 'Sales 30d' },
+  { key: 'stock', label: 'Stock' },
+  { key: 'cover', label: 'Cover' },
   { key: 'running', label: 'Running out' },
   { key: 'dead', label: 'Not selling' },
+  { key: 'oversold', label: 'Oversold' },
+  { key: 'name', label: 'Name' },
 ];
+const SORT_STORE = 'tk:brands-sort';
 
-function Tile({ label, tone = 'grey', big, unit, sub }: { label: string; tone?: BoardTone; big: string; unit?: string; sub: ReactNode }) {
-  return (
-    <div className={`flex min-w-0 flex-col gap-0.5 rounded-[14px] px-3 py-2.5 ${TILE[tone]}`}>
-      <span className="text-[12px] font-bold uppercase tracking-[0.05em] opacity-80">{label}</span>
-      <span className="text-[24px] font-extrabold leading-tight tabular-nums">
-        {big}{unit && <span className="text-[13px] font-semibold opacity-70"> {unit}</span>}
-      </span>
-      <span className="text-[13px] leading-snug tabular-nums opacity-90">{sub}</span>
-    </div>
-  );
+/** The figure a brand is sorted by; a brand with no cover (no sales) has endless cover. */
+function sortValue(c: BrandCard, k: SortKey): number {
+  switch (k) {
+    case 'sales': return n(c.kd30);
+    case 'stock': return n(c.stock_kd);
+    case 'cover': return c.cover_weeks == null ? Number.POSITIVE_INFINITY : n(c.cover_weeks);
+    case 'running': return n(c.running_out);
+    case 'dead': return n(c.dead_kd);
+    case 'oversold': return n(c.oversold_pcs);
+    default: return 0;
+  }
 }
 
-function Card({ c, onOpen }: { c: BrandCard; onOpen: (brand: string) => void }) {
+function readSort(): { key: SortKey; dir: SortDir } {
+  try {
+    const v = JSON.parse(localStorage.getItem(SORT_STORE) ?? 'null') as { key?: string; dir?: string } | null;
+    if (v && SORTS.some((s) => s.key === v.key) && (v.dir === 'asc' || v.dir === 'desc')) return { key: v.key as SortKey, dir: v.dir };
+  } catch { /* private window or bad value: use the default */ }
+  return { key: 'sales', dir: 'desc' };
+}
+
+const TEXT_TONE: Record<BoardTone, string> = {
+  green: 'text-[#0e8a4f]', red: 'text-[#d92d20]', amber: 'text-[#b26b00]', blue: 'text-[#1d4fb0]', teal: 'text-[#0b6b63]', grey: 'text-slate-500',
+};
+
+/** One brand as a compact row: logo, stock and sales on two lines, cover and running out as pills. */
+function BrandRow({ c, onOpen }: { c: BrandCard; onOpen: (brand: string) => void }) {
   const cover = coverTone(c.cover_weeks == null ? null : n(c.cover_weeks));
   const t = trend(n(c.kd30), n(c.kd_prev30));
   const run = n(c.running_out);
   const runTone: BoardTone = run === 0 ? 'grey' : cover.tone === 'amber' ? 'amber' : 'red';
   const over = n(c.oversold_pcs);
+  const dead = n(c.dead_pcs);
   return (
-    <button type="button" onClick={() => onOpen(c.brand)} aria-label={`${c.brand}: open`}
-      className="flex flex-col overflow-hidden rounded-[20px] border border-slate-200/80 bg-white text-left shadow-sm transition hover:border-slate-400 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900">
-      <div className="flex h-16 w-full items-center justify-center border-b border-[#eef1f4] px-3">
-        <Logo url={c.logo_url} brand={c.brand} />
-      </div>
-      <div className="flex w-full flex-col gap-2 p-3">
-        <div className="grid grid-cols-2 gap-2">
-          <Tile label="Stock" big={pcs(n(c.stock_pcs))} unit="pcs" sub={`${short(n(c.stock_kd))} KD`} />
-          <Tile label="Sold · 30d" big={pcs(n(c.sold30))} unit="pcs"
-            sub={<>{short(n(c.kd30))} KD {t && <span className={`whitespace-nowrap font-bold ${t.tone === 'green' ? 'text-[#0e8a4f]' : t.tone === 'red' ? 'text-[#d92d20]' : 'text-slate-500'}`}>{t.text}</span>}</>} />
-          <Tile label="Cover" tone={cover.tone} big={coverText(c.cover_weeks == null ? null : n(c.cover_weeks))} sub={cover.label} />
-          <Tile label="Running out" tone={runTone} big={String(run)} sub="models" />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-1 text-[13px]">
-          <span className="text-slate-500">{typeLine(c)}</span>
-          {n(c.dead_pcs) > 0 && <span className="font-bold text-[#8a5300]">Not selling {pcs(n(c.dead_pcs))} · {short(n(c.dead_kd))} KD</span>}
-        </div>
-        {over > 0 && (
-          <div className="rounded-[10px] bg-[#fde8e6] px-2.5 py-1.5 text-[13px] font-bold text-[#b42318]">
-            Oversold {pcs(over)} · {n(c.oversold_models)} {n(c.oversold_models) === 1 ? 'model' : 'models'} · {n(c.oversold_on_order) > 0 ? `${n(c.oversold_on_order)} on order` : 'none on order'}
-          </div>
-        )}
-      </div>
-    </button>
+    <li className="border-b border-slate-100 last:border-0">
+      <button type="button" onClick={() => onOpen(c.brand)} aria-label={`${c.brand}: open`}
+        className="grid min-h-[64px] w-full grid-cols-[76px_minmax(0,1fr)_auto] items-center gap-3 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900">
+        <span className="flex h-10 w-[76px] items-center justify-center overflow-hidden [&>span]:!whitespace-normal [&>span]:!px-0 [&>span]:text-center [&>span]:!text-[12px] [&>span]:leading-tight">
+          <Logo url={c.logo_url} brand={c.brand} height={34} maxWidth={76} />
+        </span>
+        <span className="flex min-w-0 flex-col gap-[2px] text-[13px] leading-tight text-slate-600 tabular-nums">
+          <span className="truncate">Stock <b className="text-[15px] text-slate-900">{pcs(n(c.stock_pcs))}</b> · {short(n(c.stock_kd))} KD</span>
+          <span>
+            Sold <b className="text-[15px] text-slate-900">{pcs(n(c.sold30))}</b> · <span className="whitespace-nowrap">{short(n(c.kd30))} KD</span>
+            {t && <b className={`ml-1 whitespace-nowrap ${TEXT_TONE[t.tone]}`}>{t.text}</b>}
+          </span>
+          {(dead > 0 || over > 0) && (
+            <span className="truncate text-[12px] font-semibold">
+              {dead > 0 && <span className="text-[#8a5300]">Not selling {pcs(dead)}{over > 0 ? '' : ` · ${short(n(c.dead_kd))} KD`}</span>}
+              {dead > 0 && over > 0 && <span className="text-slate-300"> · </span>}
+              {over > 0 && <span className="text-[#b42318]">Oversold {pcs(over)}</span>}
+            </span>
+          )}
+        </span>
+        <span className="flex flex-col items-end gap-1">
+          <Pill tone={cover.tone} className="!px-2 !text-[12px]">{coverText(c.cover_weeks == null ? null : n(c.cover_weeks))}</Pill>
+          {run > 0 && <Pill tone={runTone} className="!px-2 !text-[12px]">{run} out</Pill>}
+        </span>
+      </button>
+    </li>
   );
 }
 
 export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
   const { value, at, error, loading, retry } = useBrandStock<Board>(null);
-  const [sort, setSort] = useState<SortKey>('sales');
+  const [sort, setSortState] = useState(readSort);
+  const setSort = (next: { key: SortKey; dir: SortDir }) => {
+    setSortState(next);
+    try { localStorage.setItem(SORT_STORE, JSON.stringify(next)); } catch { /* not kept: fine */ }
+  };
   const cards = useMemo(() => {
     const list = [...(value?.cards ?? [])];
-    if (sort === 'running') list.sort((a, b) => n(b.running_out) - n(a.running_out) || n(b.kd30) - n(a.kd30));
-    if (sort === 'dead') list.sort((a, b) => n(b.dead_kd) - n(a.dead_kd));
+    const sign = sort.dir === 'asc' ? 1 : -1;
+    if (sort.key === 'name') list.sort((a, b) => sign * a.brand.localeCompare(b.brand));
+    else list.sort((a, b) => {
+      const x = sortValue(a, sort.key), y = sortValue(b, sort.key);
+      return (x === y ? 0 : x < y ? -sign : sign) || n(b.kd30) - n(a.kd30) || a.brand.localeCompare(b.brand);
+    });
     return list;
   }, [value, sort]);
 
@@ -245,28 +267,37 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
       </BoardCard>
     );
   }
+  const dirLabel = sort.key === 'name' ? (sort.dir === 'asc' ? 'A → Z' : 'Z → A') : (sort.dir === 'desc' ? 'High → low' : 'Low → high');
   return (
-    <section aria-label="Brands">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <span className="text-[13px] text-slate-500">by {SORTS.find((s) => s.key === sort)?.label.toLowerCase()}</span>
-        {value.shops_only && <Pill tone="blue">Shops only</Pill>}
-        {error && at && <AsOf at={hhmm(at)} busy={loading} onRetry={retry} error={error} />}
-        <div className="ml-auto flex gap-1.5" role="group" aria-label="Sort brands">
-          {SORTS.map((s) => (
-            <button key={s.key} type="button" onClick={() => setSort(s.key)} aria-pressed={sort === s.key}
-              className={`min-h-[44px] rounded-full px-3.5 text-[14px] font-semibold ${sort === s.key ? 'bg-slate-900 text-white' : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}>
-              {s.label}
-            </button>
-          ))}
-        </div>
+    <section aria-label="Brands" className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <label className="flex min-w-0 flex-1 items-center gap-2 text-[13px] font-semibold text-slate-500 sm:flex-none">
+          Sort
+          <select id="brands-sort" value={sort.key} onChange={(e) => setSort({ key: e.target.value as SortKey, dir: e.target.value === 'name' ? 'asc' : sort.dir })}
+            className="h-11 min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-[16px] font-semibold text-slate-900 sm:max-w-[220px] sm:flex-none">
+            {SORTS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+          </select>
+        </label>
+        <button type="button" onClick={() => setSort({ ...sort, dir: sort.dir === 'desc' ? 'asc' : 'desc' })}
+          aria-label={`Order: ${dirLabel}. Tap to reverse`}
+          className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-[14px] font-semibold text-slate-800 hover:bg-slate-50">
+          <span aria-hidden className="text-[16px] leading-none">{sort.dir === 'desc' ? '↓' : '↑'}</span>{dirLabel}
+        </button>
       </div>
+      {(value.shops_only || (error && at)) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {value.shops_only && <Pill tone="blue">Shops only</Pill>}
+          {error && at && <AsOf at={hhmm(at)} busy={loading} onRetry={retry} error={error} />}
+        </div>
+      )}
       {cards.length === 0
         ? <BoardCard id="brands-none" label="Brands"><p className="mt-2 text-[15px] text-slate-500">No stock or sales</p></BoardCard>
         : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-            {cards.map((c) => <Card key={c.brand} c={c} onOpen={onOpen} />)}
-          </div>
+          <ul className="grid grid-cols-1 rounded-[20px] border border-slate-200/80 bg-white px-3 shadow-sm lg:grid-cols-2 lg:gap-x-6">
+            {cards.map((c) => <BrandRow key={c.brand} c={c} onOpen={onOpen} />)}
+          </ul>
         )}
+      <p className="px-1 text-[12px] text-slate-500">Sold = last 30 days. Pill = cover in weeks; "out" = models running out.</p>
     </section>
   );
 }
