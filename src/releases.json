@@ -1,5 +1,15 @@
 [
   {
+    "version": "4.9.0",
+    "date": "2026-12-29",
+    "title": "A monthly buying budget on Reorder",
+    "changes": [
+      "Reorder now works within a monthly buying budget. Owners see the budget, what is already used this month and what is left, and how owned stock compares with its goal, and can change the amounts.",
+      "Suggested quantities go first to watches that sell fast, then to medium sellers; slow sellers suggest 0, and no single brand can take most of the month.",
+      "Anything past the budget still shows, marked over budget and needing an owner's OK. Switch between this month and next month."
+    ]
+  },
+  {
     "version": "4.8.0",
     "date": "2026-12-29",
     "title": "Smaller brand list you can sort",
