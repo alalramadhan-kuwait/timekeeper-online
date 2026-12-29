@@ -1,5 +1,14 @@
 [
   {
+    "version": "4.8.0",
+    "date": "2026-12-29",
+    "title": "Smaller brand list you can sort",
+    "changes": [
+      "Stock → Brands is now a compact list: one short row per brand, so about seven fit on a phone screen instead of two. Tap a brand for its full page as before.",
+      "Sort the brands by sales, stock, cover, running out, not selling, oversold or name, from high to low or low to high. Your choice is remembered."
+    ]
+  },
+  {
     "version": "4.7.0",
     "date": "2026-12-29",
     "title": "How fast sold-out watches went",
