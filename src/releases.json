@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.9.1",
+    "date": "2026-12-29",
+    "title": "DVO is outside the buying budget",
+    "changes": [
+      "DVO, our own brand, no longer uses the monthly buying budget: its models show their full suggested quantity, marked outside budget, with no brand limit and no over-budget mark."
+    ]
+  },
+  {
     "version": "4.9.0",
     "date": "2026-12-29",
     "title": "A monthly buying budget on Reorder",
