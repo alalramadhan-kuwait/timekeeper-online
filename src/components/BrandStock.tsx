@@ -227,15 +227,15 @@ function BrandRow({ c, onOpen }: { c: BrandCard; onOpen: (brand: string) => void
           </span>
           {(dead > 0 || over > 0) && (
             <span className="truncate text-[12px] font-semibold">
-              {dead > 0 && <span className="text-[#8a5300]">Not selling {pcs(dead)}{over > 0 ? '' : ` · ${short(n(c.dead_kd))} KD`}</span>}
+              {dead > 0 && <span className="text-[#8a5300]">Idle {pcs(dead)}{over > 0 ? '' : ` · ${short(n(c.dead_kd))} KD`}</span>}
               {dead > 0 && over > 0 && <span className="text-slate-300"> · </span>}
-              {over > 0 && <span className="text-[#b42318]">Oversold {pcs(over)}</span>}
+              {over > 0 && <span className="text-[#b42318]">Recount {pcs(over)}</span>}
             </span>
           )}
         </span>
         <span className="flex flex-col items-end gap-1">
-          <Pill tone={cover.tone} className="!px-2 !text-[12px]">{coverText(c.cover_weeks == null ? null : n(c.cover_weeks))}</Pill>
-          {run > 0 && <Pill tone={runTone} className="!px-2 !text-[12px]">{run} out</Pill>}
+          <Pill tone={cover.tone} className="!px-2 !text-[12px]">{c.cover_weeks == null ? '—' : `${coverText(n(c.cover_weeks))} left`}</Pill>
+          {run > 0 && <Pill tone={runTone} className="!px-2 !text-[12px]">{run} low</Pill>}
         </span>
       </button>
     </li>
@@ -297,7 +297,7 @@ export function BrandCards({ onOpen }: { onOpen: (brand: string) => void }) {
             {cards.map((c) => <BrandRow key={c.brand} c={c} onOpen={onOpen} />)}
           </ul>
         )}
-      <p className="px-1 text-[12px] text-slate-500">Sold = last 30 days. Pill = cover in weeks; "out" = models running out.</p>
+      <p className="px-1 text-[12px] text-slate-500">Sold = last 30 days. Pill = weeks of stock left; "low" = models running low.</p>
     </section>
   );
 }

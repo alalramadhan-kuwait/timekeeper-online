@@ -1,5 +1,13 @@
 [
   {
+    "version": "4.11.2",
+    "date": "2026-12-29",
+    "title": "Clearer words on the Brands list",
+    "changes": [
+      "On Stock → Brands, the short labels now say what they mean: \"3 wk left\", \"8 low\", \"was 115 KD\", \"Idle 112\" (was \"Not selling\") and \"Recount 32\" (was \"Oversold\"). Everything else is the same."
+    ]
+  },
+  {
     "version": "4.11.1",
     "date": "2026-12-29",
     "title": "Brands list back as it was",
