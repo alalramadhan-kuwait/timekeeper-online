@@ -1,5 +1,15 @@
 [
   {
+    "version": "4.14.0",
+    "date": "2026-12-31",
+    "title": "A reminder to clock out",
+    "changes": [
+      "If your shift is over and you are still clocked in, you get one reminder to clock out: 30 minutes after your shift ends, or 9 hours after you clocked in if your hours vary. To get it on your phone, turn on alerts.",
+      "My Portal → My requests shows the reason you wrote, instead of the date and times.",
+      "A request's notification now says who, what and which day, and clears itself once the request is finished."
+    ]
+  },
+  {
     "version": "4.13.0",
     "date": "2026-12-29",
     "title": "Watches or accessories on the Brands list",
