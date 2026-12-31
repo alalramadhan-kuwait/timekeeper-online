@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 import { LogOut } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { todayKuwait, kuwaitISO } from '../shared/portalRules';
+import { todayKuwait, kuwaitISO, isReason, NOT_A_REASON } from '../shared/portalRules';
 import { awayLabel, minutesBetween, type TimeAway } from '../lib/timeAway';
 
 type Mode = 'Finish from home' | 'Early leave';
@@ -53,7 +53,7 @@ export default function LeaveEarly({ employeeId, userId, shiftEnd, canWorkFromHo
   const tooLate = !!at && away <= 0;
 
   async function send() {
-    if (!reason.trim()) { setErr('Say why, in a few words'); return; }
+    if (!isReason(reason)) { setErr(NOT_A_REASON); return; }
     if (!at) { setErr('Pick the time you leave the office'); return; }
     if (tooLate) { setErr(`Your day already ends at ${shiftEnd} — no request needed.`); return; }
     setBusy(true); setErr(null);
