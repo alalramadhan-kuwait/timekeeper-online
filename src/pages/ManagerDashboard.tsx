@@ -7,6 +7,8 @@
  * meaning (green good, red bad, amber warning, grey neutral). No sentences, no
  * questions. In this order on a phone:
  *
+ *   0. Launches    — the month with each project's photo on its launch day,
+ *                    then the next three (4.15.0, the owner's request).
  *   1. Sales · Nov — the regular outlets' % of target, coloured by pace, the
  *                    points behind or ahead, the month as a line against the
  *                    straight line to the target with a dotted forecast, and
@@ -21,7 +23,7 @@
  *
  * From 1024px the cards sit in two columns.
  *
- * Each of the four reads loads on its own, checks every query's error, and
+ * Each of the five reads loads on its own, checks every query's error, and
  * gives up after ten seconds. A card that did not load shows a grey dash,
  * "Didn't load" and Retry: never a zero and never an all-clear. A card whose
  * refresh failed keeps its last figures with an amber "as of HH:mm". That is
@@ -45,6 +47,7 @@ import { monthSales, daySales, sameDaysBefore, prevMonthOf, type MonthSales, typ
 import { type Tone } from '../components/TodayCard';
 import { BoardCard, Pill, AsOf, Failed, RetryButton, Skeleton, FIG, HEX, PILL } from '../components/TodayBoard';
 import { FROM_TODAY } from '../components/FromToday';
+import { LaunchesMonth, MonthSteps, type Launch } from '../components/LaunchesCard';
 
 /* ------------------------------------------------------------------ types */
 
@@ -107,7 +110,7 @@ interface WatchData {
   po: PoData | null; poError: string | null;
 }
 
-type Key = 'staff' | 'sales' | 'needs' | 'watch';
+type Key = 'launches' | 'staff' | 'sales' | 'needs' | 'watch';
 interface Slot<T> {
   data: T | null;
   error: string | null;
@@ -115,9 +118,9 @@ interface Slot<T> {
   /** When `data` was loaded. */
   at: number | null;
 }
-interface Slots { staff: Slot<StaffData>; sales: Slot<SalesData>; needs: Slot<NeedsData>; watch: Slot<WatchData> }
+interface Slots { launches: Slot<Launch[]>; staff: Slot<StaffData>; sales: Slot<SalesData>; needs: Slot<NeedsData>; watch: Slot<WatchData> }
 
-const KEYS: Key[] = ['staff', 'sales', 'needs', 'watch'];
+const KEYS: Key[] = ['launches', 'staff', 'sales', 'needs', 'watch'];
 const TIMEOUT_MS = 10_000;
 
 /* What Today last showed, kept in memory between visits so that coming back
@@ -453,6 +456,12 @@ async function loadNeeds(role: string | null, canHR: boolean): Promise<NeedsData
   return { items, stuck, missing };
 }
 
+/* ---- launches: every limited project with a date */
+async function loadLaunches(): Promise<Launch[]> {
+  return rowsOf<Launch[]>(await supabase.from('limited_projects')
+    .select('id, project_name, brand, status, launch_date, photo_url').not('launch_date', 'is', null), 'Limited projects');
+}
+
 /* ---- watch: lost sales and purchase orders load, and fail, on their own */
 async function loadWatch(want: { lost: boolean; po: boolean }): Promise<WatchData> {
   const now = new Date();
@@ -524,10 +533,12 @@ export default function ManagerDashboard() {
   const canHR = ['admin', 'manager', 'hr'].includes(role ?? '');
   const wantLost = canAccessPath('/sales', role, pageAccess);
   const wantPo = canAccessPath('/purchase-orders', role, pageAccess);
+  const wantLaunches = canAccessPath('/limited-projects', role, pageAccess);
+  const [launchMonth, setLaunchMonth] = useState(() => kuwaitDate().slice(0, 7));
   const who = `${user?.id ?? ''}|${role ?? ''}|${JSON.stringify(pageAccess ?? null)}`;
   const [cached] = useState(() => (memo && memo.who === who ? memo : null));
   const [slots, setSlots] = useState<Slots>(() => {
-    const s: Record<Key, Slot<unknown>> = { staff: empty(), sales: empty(), needs: empty(), watch: empty() };
+    const s: Record<Key, Slot<unknown>> = { launches: empty(), staff: empty(), sales: empty(), needs: empty(), watch: empty() };
     for (const k of KEYS) {
       const c = cached?.slots[k];
       if (c) s[k] = { data: c.data, error: null, loading: false, at: c.at };
@@ -537,7 +548,7 @@ export default function ManagerDashboard() {
   const sheetNav = useBranchSheet();
   const wide = useWideSheet();
   /* Each section's latest load; an older answer arriving late is dropped. */
-  const gen = useRef<Record<Key, number>>({ staff: 0, sales: 0, needs: 0, watch: 0 });
+  const gen = useRef<Record<Key, number>>({ launches: 0, staff: 0, sales: 0, needs: 0, watch: 0 });
 
   /* Reads the sections; state changes only when each answer arrives. */
   const start = useCallback((keys: Key[]) => {
@@ -547,6 +558,7 @@ export default function ManagerDashboard() {
     const settings = keys.includes('staff') || keys.includes('sales') ? readSettings() : Promise.resolve({});
     settings.catch(() => undefined);
     const loaders: Record<Key, () => Promise<unknown>> = {
+      launches: () => (wantLaunches ? loadLaunches() : Promise.resolve([])),
       staff: () => loadStaff(settings),
       sales: () => loadSales(settings),
       needs: () => loadNeeds(role, canHR),
@@ -563,7 +575,7 @@ export default function ManagerDashboard() {
         },
       );
     }
-  }, [role, canHR, wantLost, wantPo]);
+  }, [role, canHR, wantLost, wantPo, wantLaunches]);
   /* A retry or a live change: marked as loading, then read. */
   const run = useCallback((keys: Key[]) => {
     setSlots((s) => {
@@ -602,7 +614,7 @@ export default function ManagerDashboard() {
   /* A row links only where this person may open the page; otherwise it is read-only. */
   const canOpen = (to: string) => can(to.split('?')[0]);
 
-  const { staff, sales, needs, watch } = slots;
+  const { launches, staff, sales, needs, watch } = slots;
   const m = sales.data?.month ?? null;
   const pace = m && m.tillDays && m.paceFrac !== null ? { day: m.tillDays, frac: m.paceFrac } : null;
 
@@ -623,6 +635,7 @@ export default function ManagerDashboard() {
 
   /* Which sections are shown to this person at all. */
   const visible: Key[] = [
+    ...(wantLaunches ? ['launches' as Key] : []),
     ...(can('/attendance') ? ['staff' as Key] : []),
     ...(can('/sales') ? ['sales' as Key] : []),
     'needs',
@@ -882,6 +895,15 @@ export default function ManagerDashboard() {
   /* From 1280px a branch sheet docks beside the page, which narrows to make room. */
   const split = wide && !!sheetNav.sheet && !!staff.data?.branches.some((b) => b.key === sheetNav.sheet);
 
+  const retryLaunches = () => run(['launches']);
+  const launchesCard = visible.includes('launches') && (
+    <BoardCard id="card-launches" label="Launches" busy={!launches.data && !launches.error}
+      right={<><Stale slot={launches} onRetry={retryLaunches} />{launches.data && <MonthSteps month={launchMonth} onMonth={setLaunchMonth} />}</>}>
+      {launches.data ? <LaunchesMonth launches={launches.data} month={launchMonth} today={kuwaitDate()} />
+        : <NotYet slot={launches} onRetry={retryLaunches} rows={5} />}
+    </BoardCard>
+  );
+
   const staffCard = visible.includes('staff') && (
     <BoardCard id="card-staff" label="Attendance" busy={!staff.data && !staff.error}
       right={staleAt('staff') ? <Stale slot={staff} onRetry={refreshStaff} /> : staff.data && staff.at ? <span className="text-[13px] tabular-nums text-slate-500">at {hhmmOf(staff.at)}</span> : null}>
@@ -907,9 +929,10 @@ export default function ManagerDashboard() {
         </div>
       </div>
 
-      {/* phone: Sales, Outlets, Overdue, Attendance, Watch; from 1024px two columns */}
+      {/* phone: Launches, Sales, Outlets, Overdue, Attendance, Watch; from 1024px two columns */}
       <div className="mt-3 flex flex-col gap-3 lg:grid lg:grid-cols-2 lg:items-start lg:gap-4">
         <div className="contents lg:flex lg:flex-col lg:gap-4">
+          {launchesCard && <div className="order-first lg:order-none">{launchesCard}</div>}
           {salesCard && <div className="order-1">{salesCard}</div>}
           {outletsCard && <div className="order-2">{outletsCard}</div>}
           {watchBlock && <div className="order-5">{watchBlock}</div>}

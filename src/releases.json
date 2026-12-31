@@ -1,5 +1,14 @@
 [
   {
+    "version": "4.15.0",
+    "date": "2026-12-31",
+    "title": "Launches on the first screen",
+    "changes": [
+      "Today: a month calendar at the top shows each limited project's photo on its launch day, with the next three launches and the days left. Tap one to open its project.",
+      "Dates come from Limited projects, so a project with no launch date does not show until you add one."
+    ]
+  },
+  {
     "version": "4.14.1",
     "date": "2026-12-31",
     "title": "A real reason with every request",
